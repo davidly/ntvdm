@@ -161,6 +161,9 @@ usage: ntvdm [arguments] <DOS executable> [arg1] [arg2]
      -s:X             set processor speed in Hz.
                         for 4.77 MHz 8086 use -s:4770000.
                         for 4.77 MHz 8088 use -s:4500000.
+     -x               emulated time: timer ticks and clock reads follow emulated cycles
+                        at the -s rate (default 4.77 MHz) rather than wall-clock time,
+                        while running as fast as possible.
      -v               output version information and exit.
      -?               output this help and exit.
 ```
@@ -171,6 +174,12 @@ C:\>ntvdm -c -t app.com foo bar
 To execute Turbo Pascal with am emulated clock speed of 4.77MHz:
 ```
 C:\>ntvdm -s:4770000 turbo.com
+```
+To run a benchmark as fast as possible while timer ticks, clock reads, and polling for
+keystrokes from redirected input advance with emulated 4.77MHz cycles, so apps that wait
+on the timer run the same number of cycles as on real hardware, every time:
+```
+C:\>ntvdm -x -p -c bench.exe
 ```
 To assemble and link a 'small' program:
 ```
@@ -261,6 +270,9 @@ Emulates an 8086 and MS-DOS 3.00 runtime environment.
   -s:X             set processor speed in Hz.
                      for 4.77 MHz 8086 use -s:4770000.
                      for 4.77 MHz 8088 use -s:4500000.
+  -x               emulated time: timer ticks and clock reads follow emulated cycles
+                     at the -s rate (default 4.77 MHz) rather than wall-clock time,
+                     while running as fast as possible.
   -v               output version information and exit.
   -?               output this help and exit.
 ```
