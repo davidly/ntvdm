@@ -7990,7 +7990,10 @@ void handle_int_21( uint8_t c )
             const char * path = FindFileEntryPath( handle );
             if ( path )
             {
-                const char * hostPath = DOSToHostPath( path );
+                // file entries hold the host path the file was opened with. Don't translate it
+                // again: with -r on Windows that prepends the root a second time (C:\root\C:\root\...)
+                // and the lookup fails. Stony Brook Pascal's ppc.exe hits this for SYSTEM.INT.
+                const char * hostPath = path;
                 if ( 0 == cpu.al() )
                 {
                     uint16_t dos_time, dos_date;
