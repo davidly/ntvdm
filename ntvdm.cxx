@@ -358,6 +358,24 @@ static bool KbdPeekIntervalElapsed( CDuration & duration )
     return true;
 } //KbdPeekIntervalElapsed
 
+// With one thread, the emulator checks for a keystroke now and then instead of a keyboard thread
+// noticing it. Normally that's every 50 ms of wall-clock time. With -x it's every 50 ms of emulated
+// time, so an app reading redirected input executes the same number of cycles every run.
+
+static bool ThrottledKbhit()
+{
+    if ( !g_virtualClockHz )
+        return g_consoleConfig.throttled_kbhit();
+
+    static uint64_t lastCheckNs = 0;
+    uint64_t now = ElapsedNanoseconds();
+    if ( ( now - lastCheckNs ) < 50000000ULL )
+        return false;
+
+    lastCheckNs = now;
+    return g_consoleConfig.portable_kbhit();
+} //ThrottledKbhit
+
 static system_clock::time_point CurrentTimeOfDay()
 {
     if ( g_virtualClockHz )
@@ -886,7 +904,7 @@ bool DisplayUpdateRequired()
 
 void SleepAndScheduleInterruptCheck()
 {
-    if ( g_UseOneThread && g_consoleConfig.throttled_kbhit() )
+    if ( g_UseOneThread && ThrottledKbhit() )
         g_KbdPeekAvailable = true; // make sure an int9 gets scheduled
 
     CKbdBuffer kbd_buf;
@@ -9681,6 +9699,16 @@ int main( int argc, char * argv[] )
         tracer.SetQuiet( true );
         cpu.trace_instructions( traceInstructions );
 
+        // With redirected input, checking whether a keystroke is available means reading a byte and
+        // caching it (portable_kbhit), and that cache isn't thread-safe. If the keyboard thread checked
+        // at the same moment as the emulator, one of the two bytes read was lost and the app saw
+        // dropped keystrokes. The thread only exists to notice keys typed at a console; the emulator
+        // polls redirected input itself, so don't start it. This also keeps the wall-clock timing
+        // of that thread from changing cycle counts with -x.
+
+        if ( !isatty( fileno( stdin ) ) )
+            g_UseOneThread = true;
+
         tracer.Trace( "Use one thread: %d\n", g_UseOneThread );
 
 #ifdef _WIN32
@@ -10000,7 +10028,7 @@ int main( int argc, char * argv[] )
                 // if the keyboard peek thread has detected a keystroke, process it with an int 9.
                 // don't plumb through port 60 since most apps work without that. (not quick basic 2 though)
 
-                if ( g_UseOneThread && g_consoleConfig.throttled_kbhit() )
+                if ( g_UseOneThread && ThrottledKbhit() )
                     g_KbdPeekAvailable = true; // make sure an int9 gets scheduled
 
                 if ( g_SendControlCInt )
