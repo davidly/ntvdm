@@ -1,5 +1,9 @@
 #pragma once
 
+#ifdef _WIN32
+    #include <fcntl.h> // _O_BINARY for the _setmode() call in ConsoleConfiguration()
+#endif
+
 #ifdef __mc68000__
 extern "C" int clock_gettime( clockid_t id, struct timespec * res );
 #endif
