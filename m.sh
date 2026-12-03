@@ -1,1 +1,1 @@
-g++ -ggdb -Og -fno-builtin -D DEBUG -I . ntvdm.cxx i8086.cxx -o ntvdm -fopenmp -static
+g++ -ggdb -Og -D DEBUG -I . ntvdm.cxx i8086.cxx -o ntvdm -fopenmp -static

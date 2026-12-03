@@ -188,7 +188,7 @@ struct i8086
 
     // Guest words need not be aligned. Fixed-size copies let the compiler use word
     // accesses where supported and byte accesses on strict-alignment targets.
-    // Use the builtin explicitly because our GCC/Clang builds use -fno-builtin.
+    // Use the builtin explicitly to keep fixed-size copies eligible for inlining.
     static uint16_t read_unaligned_word( const void * p )
     {
         uint16_t value;

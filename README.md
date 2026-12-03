@@ -240,11 +240,11 @@ The following packages are required to build the emulator.
 
 Release
 ```
-g++ -ggdb -Ofast -fno-builtin -D NDEBUG -I . ntvdm.cxx i8086.cxx -o ntvdm -fopenmp
+g++ -ggdb -Ofast -D NDEBUG -I . ntvdm.cxx i8086.cxx -o ntvdm -fopenmp
 ```
 Debug 
 ```
-g++ -ggdb -Og -fno-builtin -D DEBUG -I . ntvdm.cxx i8086.cxx -o ntvdm -fopenmp
+g++ -ggdb -Og -D DEBUG -I . ntvdm.cxx i8086.cxx -o ntvdm -fopenmp
 
 ```
 #### Usage
