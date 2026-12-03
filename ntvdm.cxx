@@ -9132,7 +9132,6 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
             if ( !g_KbdPeekAvailable )
             {
                 bool keystrokeAvailable = false;
-                uint8_t asciiChar = 0, scancode = 0;
 
                 if ( redirectedInput )
                 {
@@ -9141,7 +9140,11 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
                         keystrokeAvailable = !g_redirectedInputEOF.load( memory_order_relaxed );
                 }
                 else
-                    keystrokeAvailable = peek_keyboard( asciiChar, scancode );
+                {
+                    // Not peek_keyboard(): it checks keys already read and decoded (aReady), which
+                    // the emulator thread changes without a lock. Only ask Windows if input is waiting.
+                    keystrokeAvailable = g_consoleConfig.console_input_pending();
+                }
 
                 if ( keystrokeAvailable )
                 {
@@ -9882,16 +9885,20 @@ int main( int argc, char * argv[] )
 
             if ( 8 == intx )
             {
-                routine[ 0 ] = 0xcd; // int
-                routine[ 1 ] = 0x1c; // int 1c
-                routine[ 2 ] = 0xcf; // iret
+                // Like the IBM PC BIOS, preserve DS, AX, and DX around the user
+                // tick hook. IBM BASIC 1.0's INT 1Ch handler clears DX without
+                // saving it, relying on the BIOS wrapper to restore it.
+                routine[ 0 ] = 0x1e; // push ds
+                routine[ 1 ] = 0x50; // push ax
+                routine[ 2 ] = 0x52; // push dx
+                routine[ 3 ] = 0xcd; // int
+                routine[ 4 ] = 0x1c; // int 1c
+                routine[ 5 ] = 0x5a; // pop dx
+                routine[ 6 ] = 0x58; // pop ax
+                routine[ 7 ] = 0x1f; // pop ds
+                routine[ 8 ] = 0xcf; // iret
 
-                // note: this is strictly a workaround for Intel C v4.5 apps, which have int 1c handlers that modify their
-                // stack to iret back HERE instead of one byte earlier. This workaround is only partial and only sometimes
-                // works due to the Intel C runtime trashing interrupt code.
-                routine[ 3 ] = 0xcf; // iret
-
-                codeOffset += 4;
+                codeOffset += 9;
             }
             else if ( 0x1c == intx )
             {

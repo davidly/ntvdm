@@ -16,6 +16,23 @@ static bool s_convert_redirected_LF_to_CR = false;
 static bool s_kbhitPeekAvailable = false;
 static char s_kbhitPeekByte = 0;
 
+// That cache isn't locked, so only one thread may read redirected input: if two
+// threads each read a byte into it at once, one byte is lost. ntvdm keeps its
+// keyboard thread off redirected input for this reason. Debug builds check that
+// every call comes from the thread that made the first one. (Targets without
+// threads skip the check.)
+#if !defined( NDEBUG ) && !defined( WATCOMDOS ) && !defined( WATCOMLINUX ) && !defined( __mc68000__ ) && !defined( sparc )
+#include <cassert>
+#include <thread>
+static void assert_single_redirected_reader()
+{
+    static const std::thread::id reader = std::this_thread::get_id();
+    assert( reader == std::this_thread::get_id() && "redirected input read from more than one thread" );
+}
+#else
+static void assert_single_redirected_reader() {}
+#endif
+
 #ifdef WATCOMDOS
 
 #include <conio.h>
@@ -646,6 +663,7 @@ class ConsoleConfiguration
                 // read() at the fd level is inherently destructive - so
                 // redirected_getch() returns exactly that byte next
                 // rather than a different (or no) one.
+                assert_single_redirected_reader();
                 if ( s_kbhitPeekAvailable )
                     return true;
 
@@ -672,9 +690,18 @@ class ConsoleConfiguration
             #endif
         } //portable_kbhit
 
+#ifdef _WIN32
+        // For a thread other than the one reading input (ntvdm's keyboard thread): is console
+        // input waiting? Unlike portable_kbhit() it doesn't look at aReady, the keys already read
+        // and decoded, which linux_getch() changes without a lock. Keys left in aReady are seen by
+        // the reading thread's own portable_kbhit() calls.
+        bool console_input_pending() { return 0 != _kbhit(); }
+#endif
+
         static int redirected_getch()
         {
             assert( !isatty( fileno( stdin ) ) );
+            assert_single_redirected_reader();
             static bool look_ahead_available = false;
             static char look_ahead = 0;
 
