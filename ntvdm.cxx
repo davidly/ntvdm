@@ -162,9 +162,11 @@ struct FileEntry
 {
     char path[ MAX_PATH ];
     FILE * fp;
-    uint16_t handle; // DOS handle, not host OS handle
+    uint16_t handle; // shared system-file ID for handle files; unused by FCB files
+    uint32_t references; // DOS open/dup/inheritance references
+    uint8_t device; // 0xff for a disk file; otherwise a built-in console device
     uint8_t mode; // 0=ro, 1=wo, 2=rw. upper bits are used for sharing/private
-    uint16_t seg_process; // process that opened the file
+    uint16_t seg_process; // original opener (diagnostics); references may outlive it
 
     void Trace()
     {
@@ -384,7 +386,6 @@ static system_clock::time_point CurrentTimeOfDay()
     return system_clock::now();
 } //CurrentTimeOfDay
 static bool g_SendControlCInt = false;               // set to true when/if a ^C is detected and an interrupt should be sent
-static uint16_t g_builtInHandles[ 5 ] = { 0, 1, 2, 3, 4 }; // stdin, stdout, stderr, stdaux, stdprn are all mapped to self initially
 
 // Set to true to fill dos memory allocations with patterns to detect apps that use memory they previously freed.
 
@@ -936,7 +937,7 @@ struct DOSPSP
     le32_t int23ControlBreak;          // 0e
     le32_t int24CriticalError;         // 12
     le16_t segParent;                  // 16 parent process segment address of PSP
-    uint8_t  fileHandles[20];        // 18 undocumented, but MS COBOL writes to this
+    uint8_t  fileHandles[20];        // 18 default JFT: system-file IDs, or ff for closed
     le16_t segEnvironment;             // 2c
     le32_t ssspEntry;                  // 2e ss:sp on entry to last int21 function. undocumented
     le16_t handleArraySize;            // 32 undocumented. dos 3+: number of entries in jft, default 20
@@ -1020,11 +1021,13 @@ static const char * get_access_mode( uint8_t mode )
     return "invalid";
 } //get_access_mode
 
+static uint16_t ResolveFileHandle( uint16_t handle );
+
 static void trace_all_open_files()
 {
     tracer.Trace( "  built-in handle map: " );
     for ( size_t i = 0; i <= 4; i++ )
-        tracer.Trace( " %04x => %04x, ", i, g_builtInHandles[ i ] );
+        tracer.Trace( " %04x => %04x, ", i, ResolveFileHandle( (uint16_t) i ) );
     tracer.Trace( "\n" );
 
     size_t cEntries = g_fileEntries.size();
@@ -1129,45 +1132,196 @@ static int compare_file_entries( const void * a, const void * b )
     return -1;
 } //compare_file_entries
 
-void MarkBuiltInFree( uint16_t handle )
+// DOS handles index the current PSP's JFT; each byte selects a shared system
+// file entry. Keep references separately: COBOL temporarily parks JFT entries
+// outside the table, and moving an entry must not close the underlying file.
+struct ProcessFileReferences
 {
-    if ( handle <= 4 )
+    uint16_t segment;
+    uint16_t tableSegment;
+    uint32_t counts[255];
+};
+static vector<ProcessFileReferences> g_processFileReferences;
+
+size_t FindFileEntryIndex( uint16_t systemHandle );
+
+static ProcessFileReferences & ProcessFiles( uint16_t segment )
+{
+    for ( size_t i = 0; i < g_processFileReferences.size(); i++ )
+        if ( segment == g_processFileReferences[i].segment )
+            return g_processFileReferences[i];
+    ProcessFileReferences state = {};
+    state.segment = segment;
+    g_processFileReferences.push_back( state );
+    return g_processFileReferences.back();
+}
+
+static uint8_t * FileHandleTable( uint16_t segment, uint16_t & count )
+{
+    DOSPSP * psp = (DOSPSP *) cpu.flat_address( segment, 0 );
+    uint32_t pointer = psp->handleArrayPointer;
+    uint8_t * table = cpu.flat_address8( (uint16_t)( pointer >> 16 ), (uint16_t) pointer );
+    count = (uint16_t) get_min( (uint32_t) psp->handleArraySize,
+                                0x100000U - (uint32_t)( table - memory ) );
+    return table;
+}
+
+static uint16_t ResolveFileHandle( uint16_t handle )
+{
+    uint16_t count;
+    uint8_t * table = FileHandleTable( g_currentPSP, count );
+    if ( handle >= count || 0xff == table[handle] )
+        return DOS_HANDLE_INVALID;
+    return table[handle];
+}
+
+static uint16_t ResolveIOHandle( uint16_t handle, bool writing = false )
+{
+    uint16_t systemHandle = ResolveFileHandle( handle );
+    size_t index = FindFileEntryIndex( systemHandle );
+    if ( (size_t) -1 != index && 0xff != g_fileEntries[index].device )
+        return writing ? 1 : g_fileEntries[index].device;
+    return systemHandle;
+}
+
+static bool ValidSystemFile( uint16_t systemHandle )
+{
+    return systemHandle <= 4 || (size_t) -1 != FindFileEntryIndex( systemHandle );
+}
+
+static void AddFileReference( uint16_t segment, uint16_t systemHandle )
+{
+    if ( systemHandle <= 4 )
+        return; // Host standard streams remain open for the emulator's lifetime.
+    size_t index = FindFileEntryIndex( systemHandle );
+    assert( (size_t) -1 != index );
+    ProcessFiles( segment ).counts[systemHandle]++;
+    g_fileEntries[index].references++;
+}
+
+static void ReleaseFileReference( uint16_t segment, uint16_t systemHandle )
+{
+    if ( systemHandle <= 4 || systemHandle >= 255 )
+        return;
+    ProcessFileReferences & state = ProcessFiles( segment );
+    if ( 0 == state.counts[systemHandle] )
+        return;
+    state.counts[systemHandle]--;
+    size_t index = FindFileEntryIndex( systemHandle );
+    if ( (size_t) -1 != index && 0 == --g_fileEntries[index].references )
     {
-        DOSPSP * psp = (DOSPSP *) cpu.flat_address( g_currentPSP, 0 );
-        psp->builtInClosed |= ( 1 << handle );
-        g_builtInHandles[ handle ] = DOS_HANDLE_INVALID;
+        if ( g_fileEntries[index].fp ) fclose( g_fileEntries[index].fp );
+        g_fileEntries.erase( g_fileEntries.begin() + index );
     }
-} // MarkBuiltInBusy
+}
 
-void MarkBuiltInBusy( uint16_t handle )
+static bool CloseFileHandle( uint16_t handle )
 {
-    if ( handle <= 4 )
-        g_builtInHandles[ handle ] = handle;
-} // MarkBuiltInBusy
+    uint16_t systemHandle = ResolveFileHandle( handle );
+    if ( !ValidSystemFile( systemHandle ) )
+        return false;
+    uint16_t count;
+    FileHandleTable( g_currentPSP, count )[handle] = 0xff;
+    ReleaseFileReference( g_currentPSP, systemHandle );
+    return true;
+}
 
-void MarkFreeBuiltInBusy( uint16_t handle )
+static void CloseProcessFiles( uint16_t segment )
 {
-    if ( ( handle <= 4 ) && ( DOS_HANDLE_INVALID == g_builtInHandles[ handle ] ) )
-        g_builtInHandles[ handle ] = handle;
-} // MarkFreeBuiltInBusy
-
-FILE * RemoveFileEntry( uint16_t handle )
-{
-    for ( size_t i = 0; i < g_fileEntries.size(); i++ )
-    {
-        if ( handle == g_fileEntries[ i ].handle )
+    for ( uint16_t systemHandle = 5; systemHandle < 255; systemHandle++ )
+        while ( ProcessFiles( segment ).counts[systemHandle] )
+            ReleaseFileReference( segment, systemHandle );
+    for ( size_t i = 0; i < g_processFileReferences.size(); i++ )
+        if ( segment == g_processFileReferences[i].segment )
         {
-            FILE * fp = g_fileEntries[ i ].fp;
-            tracer.Trace( "  removing file entry %s: %d\n", g_fileEntries[ i ].path, i );
-            g_fileEntries.erase( g_fileEntries.begin() + i );
-            MarkBuiltInFree( handle );
-            return fp;
+            g_processFileReferences.erase( g_processFileReferences.begin() + i );
+            break;
         }
-    }
+}
 
-    tracer.Trace( "  ERROR: could not remove file entry for handle %04x\n", handle );
-    return 0;
-} //RemoveFileEntry
+static void InheritFileHandles( uint16_t child, uint16_t parent )
+{
+    DOSPSP * psp = (DOSPSP *) cpu.flat_address( child, 0 );
+    psp->handleArraySize = sizeof( psp->fileHandles );
+    psp->handleArrayPointer = ( (uint32_t) child << 16 ) | offsetof( DOSPSP, fileHandles );
+    memset( psp->fileHandles, 0xff, sizeof( psp->fileHandles ) );
+    ProcessFiles( child );
+    if ( 0 == parent )
+    {
+        for ( uint8_t i = 0; i <= 4; i++ )
+            psp->fileHandles[i] = i;
+        return;
+    }
+    uint16_t count;
+    uint8_t * table = FileHandleTable( parent, count );
+    for ( uint16_t i = 0; i < get_min( count, (uint16_t) sizeof( psp->fileHandles ) ); i++ )
+    {
+        uint16_t systemHandle = table[i];
+        if ( !ValidSystemFile( systemHandle ) )
+            continue;
+        size_t index = FindFileEntryIndex( systemHandle );
+        if ( (size_t) -1 != index && ( g_fileEntries[index].mode & 0x80 ) )
+            continue; // DOS 3+: private/non-inheritable file.
+        psp->fileHandles[i] = (uint8_t) systemHandle;
+        AddFileReference( child, systemHandle );
+    }
+}
+
+static uint16_t FindFirstFreeSystemFile()
+{
+    for ( uint16_t i = 5; i < 255; i++ )
+        if ( (size_t) -1 == FindFileEntryIndex( i ) )
+            return i;
+    return DOS_HANDLE_INVALID;
+}
+
+static uint16_t InstallFileHandle( FILE * fp, const char * path, uint8_t mode, uint8_t device = 0xff )
+{
+    uint16_t count;
+    uint8_t * table = FileHandleTable( g_currentPSP, count );
+    uint16_t handle = 0;
+    while ( handle < count && 0xff != table[handle] )
+        handle++;
+    uint16_t systemHandle = FindFirstFreeSystemFile();
+    if ( handle == count || DOS_HANDLE_INVALID == systemHandle )
+    {
+        if ( fp ) fclose( fp );
+        return DOS_HANDLE_INVALID;
+    }
+    FileEntry fe = {};
+    strcpy( fe.path, path );
+    fe.fp = fp;
+    fe.handle = systemHandle;
+    fe.mode = mode;
+    fe.device = device;
+    fe.seg_process = g_currentPSP;
+    g_fileEntries.push_back( fe );
+    table[handle] = (uint8_t) systemHandle;
+    AddFileReference( g_currentPSP, systemHandle );
+    return handle;
+}
+
+// Retain the existing delete-open-file compatibility behavior, but invalidate
+// every alias when its underlying host file is forcibly removed.
+FILE * RemoveFileEntry( uint16_t systemHandle )
+{
+    size_t index = FindFileEntryIndex( systemHandle );
+    if ( (size_t) -1 == index )
+        return 0;
+    FILE * fp = g_fileEntries[index].fp;
+    for ( size_t i = 0; i < g_processFileReferences.size(); i++ )
+    {
+        ProcessFileReferences & state = g_processFileReferences[i];
+        state.counts[systemHandle] = 0;
+        uint16_t count;
+        uint8_t * table = FileHandleTable( state.segment, count );
+        for ( uint16_t h = 0; h < count; h++ )
+            if ( table[h] == systemHandle )
+                table[h] = 0xff;
+    }
+    g_fileEntries.erase( g_fileEntries.begin() + index );
+    return fp;
+}
 
 FILE * RemoveFileEntryFCB( const char * pname )
 {
@@ -1215,16 +1369,6 @@ size_t FindFileEntryIndex( uint16_t handle )
     tracer.Trace( "  could not find file entry for handle %04x\n", handle );
     return (size_t) -1;
 } //FindFileEntryIndex
-
-size_t FindFileEntryIndexByProcess( uint16_t seg )
-{
-    for ( size_t i = 0; i < g_fileEntries.size(); i++ )
-    {
-        if ( seg == g_fileEntries[ i ].seg_process )
-            return i;
-    }
-    return (size_t) -1;
-} //FindFileEntryIndexByProcess
 
 size_t FindFileEntryIndexByProcessFCB( uint16_t seg )
 {
@@ -1288,47 +1432,13 @@ void SortFileHandles()
 
 uint16_t FindFirstFreeFileHandle()
 {
-    // First try to use any closed built-in handles. This DOS behavior is required for some apps to run.
-
-    for ( uint16_t i = 0; i <= 4; i++ )
-        if ( DOS_HANDLE_INVALID == g_builtInHandles[ i ] )
+    uint16_t count;
+    uint8_t * table = FileHandleTable( g_currentPSP, count );
+    for ( uint16_t i = 0; i < count; i++ )
+        if ( 0xff == table[i] )
             return i;
-
-    // Apps like the QuickBasic compiler (bc.exe) depend on the side effect that after a file
-    // is closed and a new file is opened the lowest possible free handle value is used for the
-    // newly opened file. It's a bug in the app, but it's not getting fixed.
-
-    // DOS uses 5, since 0-4 are for built-in handles. stdin, stdout, stderr, stdaux, stdprn
-    // An app can close a built-in handle and the next dup or open call must use that handle, so
-    // stdin can be redirected from a file, etc.
-
-    SortFileHandles(); // needed for the algorithm below to work
-    uint16_t freehandle = 5;
-
-    do
-    {
-        bool keep_looking = false;
-
-        for ( size_t i = 0; i < g_fileEntries.size(); i++ )
-        {
-            if ( g_fileEntries[ i ].handle == freehandle )
-            {
-                keep_looking = true;
-                break;
-            }
-
-            if ( g_fileEntries[ i ].handle > freehandle )
-                return freehandle;
-        }
-
-        if ( keep_looking )
-            freehandle++;
-        else
-            break;
-    } while( true );
-
-    return freehandle;
-} //FindFirstFreeFileHandle
+    return DOS_HANDLE_INVALID;
+}
 
 #pragma pack( push, 1 )
 // Note: this app doesn't use the MCB for anything other than making it available for apps
@@ -1799,56 +1909,6 @@ struct DOSEXFCB
     DOSFCB fcb;
 };
 #pragma pack(pop)
-
-uint16_t MapFileHandleCobolHack( uint16_t x )
-{
-    if ( ends_with( g_acApp, "cobol.exe" ) )
-    {
-        FILE * fp = FindFileEntry( x );
-        if ( 0 == fp )
-        {
-            // MS cobol v5 reads and writes to the file handle table in the psp.
-            // This is undocumented behavior.
-
-            if ( 0x13 == x )
-            {
-                // grab the handle cobol stuck in the last slot, which it copied
-                // from the handle table so it can hard-code handle 0x13.
-
-                DOSPSP * psp = (DOSPSP *) cpu.flat_address( g_currentPSP, 0 );
-                return psp->fileHandles[ 0x13 ];
-            }
-        }
-    }
-
-    return x;
-} //MapFileHandleCobolHack
-
-void UpdateHandleMap()
-{
-    // This updates the file handle table in the PSP to reflect currently open files.
-    // The only app I know that needs this is Microsoft COBOL v5, which reads handles
-    // from the table and puts them at the end of the list so it can hard-code handle
-    // 0x13 for many file operations and not pass the actual handle through.
-    // This is undocumented behavior.
-
-    DOSPSP * psp = (DOSPSP *) cpu.flat_address( g_currentPSP, 0 );
-    memset( & ( psp->fileHandles[5] ), 0xff, sizeof( psp->fileHandles ) - 5 );
-
-    size_t cEntries = g_fileEntries.size();
-    if ( 0 != cEntries )
-    {
-        cEntries = get_min( cEntries, _countof( psp->fileHandles ) );
-
-        for ( int i = 0; i < cEntries; i++ )
-        {
-            FileEntry & fe = g_fileEntries[ i ];
-            psp->fileHandles[ fe.handle ] = (uint8_t) fe.handle;
-        }
-    }
-
-    psp->TraceHandleMap();
-} //UpdateHandleMap
 
 const char * GetCurrentAppPath()
 {
@@ -4816,25 +4876,7 @@ void HandleAppExit()
 
     trace_all_open_files();
 
-    do
-    {
-        size_t index = FindFileEntryIndexByProcess( g_currentPSP );
-        if ( -1 == index )
-            break;
-        uint16_t handle = g_fileEntries[ index ].handle;
-        tracer.Trace( "  closing file an app leaked: '%s', handle %04x\n", g_fileEntries[ index ].path, handle );
-        FILE * fp = RemoveFileEntry( handle );
-        assert( 0 != fp );
-        fclose( fp );
-    } while ( true );
-
-    // Reset any built-in handles closed by this process to their reset state on app exit.
-    // This is needed for apps like HiSoft HI-TECH C v4.11 cross-compiler for Z80; otherwise it closes a handle it needs.
-
-    for ( uint16_t i = 0; i <= 4; i++ )
-        if ( ( DOS_HANDLE_INVALID == g_builtInHandles[ i ] ) &&
-             ( 0 != ( psp->builtInClosed & ( 1 << i ) ) ) )
-            g_builtInHandles[ i ] = i;
+    CloseProcessFiles( g_currentPSP );
 
     trace_all_open_files_fcb();
 
@@ -5148,25 +5190,36 @@ void output_string( char * p, size_t len )
         output_character( p[ i ] );
 } //output_string
 
+static void dos_output_character( char ch )
+{
+    uint16_t systemHandle = ResolveIOHandle( 1, true );
+    size_t index = FindFileEntryIndex( systemHandle );
+    if ( (size_t) -1 != index )
+        fputc( (unsigned char) ch, g_fileEntries[index].fp );
+    else if ( systemHandle <= 4 )
+        output_character( ch );
+}
+
+static void dos_output_string( char * text, size_t length )
+{
+    for ( size_t i = 0; i < length; i++ )
+        dos_output_character( text[i] );
+}
+
 void create_or_reset_file( const char * path  )
 {
+    if ( DOS_HANDLE_INVALID == FindFirstFreeFileHandle() || DOS_HANDLE_INVALID == FindFirstFreeSystemFile() )
+    {
+        cpu.set_ax( 4 );
+        cpu.set_carry( true );
+        return;
+    }
     FILE * fp = fopen( path, "w+b" );
     if ( fp )
     {
-        FileEntry fe = {0};
-        strcpy( fe.path, path );
-        fe.fp = fp;
-        fe.handle = FindFirstFreeFileHandle();
-        MarkBuiltInBusy( fe.handle );
-        fe.mode = 2; // read / write
-        fe.seg_process = g_currentPSP;
-        g_fileEntries.push_back( fe );
-        SortFileHandles();
-        cpu.set_ax( fe.handle );
-        cpu.set_carry( false );
-        tracer.Trace( "  successfully created file and using new handle %04x\n", cpu.get_ax() );
-        trace_all_open_files();
-        UpdateHandleMap();
+        uint16_t handle = InstallFileHandle( fp, path, 2 );
+        cpu.set_ax( DOS_HANDLE_INVALID == handle ? 4 : handle );
+        cpu.set_carry( DOS_HANDLE_INVALID == handle );
     }
     else
     {
@@ -5196,6 +5249,16 @@ void handle_int_21( uint8_t c )
         }
         case 1:
         {
+            uint16_t input = ResolveIOHandle( 0 );
+            if ( input > 4 )
+            {
+                FILE * fp = FindFileEntry( input );
+                int ch = fp ? fgetc( fp ) : EOF;
+                cpu.set_al( EOF == ch ? 0x1a : (uint8_t) ch );
+                if ( EOF != ch ) dos_output_character( (char) ch );
+                return;
+            }
+
             // keyboard input with echo
             // wait for keyboard input from stdin. echo to stdout
             // return character in AL. return 0 to signal subsequent call will get scancode.
@@ -5216,7 +5279,7 @@ void handle_int_21( uint8_t c )
             invoke_assembler_routine( g_int21_1_seg );
 #else
             wait_for_kbd_to_al();
-            output_character( cpu.al() );
+            dos_output_character( cpu.al() );
 #endif
 
             return;
@@ -5228,7 +5291,7 @@ void handle_int_21( uint8_t c )
 
             char ch = cpu.dl();
             tracer.Trace( "  output char %d == %#02x == '%c'\n", ch, ch, printable( ch ) );
-            output_character( ch );
+            dos_output_character( ch );
             return;
         }
         case 6:
@@ -5307,6 +5370,15 @@ void handle_int_21( uint8_t c )
         case 7:
         case 8:
         {
+            uint16_t input = ResolveIOHandle( 0 );
+            if ( input > 4 )
+            {
+                FILE * fp = FindFileEntry( input );
+                int ch = fp ? fgetc( fp ) : EOF;
+                cpu.set_al( EOF == ch ? 0x1a : (uint8_t) ch );
+                return;
+            }
+
             // character input. block until a keystroke is available.
 
             uint8_t * pbiosdata = cpu.flat_address8( 0x40, 0 );
@@ -5359,7 +5431,7 @@ void handle_int_21( uint8_t c )
                 return;
 
             size_t len = (size_t) ( pdollar - p );
-            output_string( p, len );
+            dos_output_string( p, len );
             return;
         }
         case 0xa:
@@ -6173,6 +6245,7 @@ void handle_int_21( uint8_t c )
             memcpy( cpu.flat_address( seg, 0 ), cpu.flat_address( g_currentPSP, 0 ), sizeof( DOSPSP ) );
             DOSPSP * psp = (DOSPSP *) cpu.flat_address( seg, 0 );
             psp->builtInClosed = 0;
+            InheritFileHandles( seg, g_currentPSP );
             return;
         }
         case 0x27:
@@ -6680,7 +6753,8 @@ void handle_int_21( uint8_t c )
             const char * path = DOSToHostPath( original_path );
             tracer.TraceBinaryData( (uint8_t *) path, 0x100, 2 );
             tracer.Trace( "  open file '%s'\n", path );
-            uint8_t openmode = cpu.al() & 3; // ignore sharing mode and private bits
+            uint8_t openflags = cpu.al();
+            uint8_t openmode = openflags & 3;
             tracer.Trace( "  openmode: %#x\n", openmode );
             cpu.set_ax( 2 );
 
@@ -6688,29 +6762,25 @@ void handle_int_21( uint8_t c )
                  !_stricmp( original_path, "\\DEV\\CON" ) ||
                  !_stricmp( original_path, "/dev/con" ) )
             {
-                cpu.set_ax( ( 0 == openmode ) ? 0 : 1 ); // need to be able to write to stdout
-                cpu.set_carry( false );
-                tracer.Trace( "  successfully using built-in handle %d for CON\n", cpu.get_ax() );
+                uint16_t handle = InstallFileHandle( 0, "CON", openflags, 0 );
+                cpu.set_ax( DOS_HANDLE_INVALID == handle ? 4 : handle );
+                cpu.set_carry( DOS_HANDLE_INVALID == handle );
                 return;
             }
 
+            if ( 3 == openmode || DOS_HANDLE_INVALID == FindFirstFreeFileHandle() ||
+                 DOS_HANDLE_INVALID == FindFirstFreeSystemFile() )
+            {
+                cpu.set_ax( 3 == openmode ? 12 : 4 );
+                cpu.set_carry( true );
+                return;
+            }
             FILE * fp = fopen( path, ( 0 == openmode ) ? "rb" : "r+b" );
             if ( fp )
             {
-                FileEntry fe = {0};
-                strcpy( fe.path, path );
-                fe.fp = fp;
-                fe.handle = FindFirstFreeFileHandle();
-                MarkBuiltInBusy( fe.handle );
-                fe.mode = openmode;
-                fe.seg_process = g_currentPSP;
-                g_fileEntries.push_back( fe );
-                SortFileHandles();
-                cpu.set_ax( fe.handle );
-                cpu.set_carry( false );
-                tracer.Trace( "  successfully opened file, using new handle %04x\n", cpu.get_ax() );
-                trace_all_open_files();
-                UpdateHandleMap();
+                uint16_t handle = InstallFileHandle( fp, path, openflags );
+                cpu.set_ax( DOS_HANDLE_INVALID == handle ? 4 : handle );
+                cpu.set_carry( DOS_HANDLE_INVALID == handle );
             }
             else
             {
@@ -6723,36 +6793,9 @@ void handle_int_21( uint8_t c )
         }
         case 0x3e:
         {
-            // close file handle in BX
-
-            trace_all_open_files();
-            uint16_t handle = cpu.get_bx();
-            handle = MapFileHandleCobolHack( handle );
-            size_t index = FindFileEntryIndex( handle );
-            if ( -1 != index )
-            {
-                FILE * fp = RemoveFileEntry( handle );
-                if ( fp )
-                {
-                    tracer.Trace( "  close file handle %04x, fp %p\n", handle, fp );
-                    fclose( fp );
-                    cpu.set_carry( false );
-                    UpdateHandleMap();
-                }
-            }
-            else if ( handle <= 4 )
-            {
-                MarkBuiltInFree( handle );
-                cpu.set_carry( false );
-                tracer.Trace( "  closed built-in handle %04x\n", handle );
-            }
-            else
-            {
-                tracer.Trace( "  ERROR: close file handle couldn't find handle %04x\n", handle );
-                cpu.set_ax( 6 );
-                cpu.set_carry( true );
-            }
-
+            bool ok = CloseFileHandle( cpu.get_bx() );
+            cpu.set_carry( !ok );
+            if ( !ok ) cpu.set_ax( 6 );
             return;
         }
         case 0x3f:
@@ -6761,9 +6804,16 @@ void handle_int_21( uint8_t c )
             // on output: AX = # of bytes read or if CF is set 5=access denied, 6=invalid handle.
 
             uint16_t handle = cpu.get_bx();
-            handle = MapFileHandleCobolHack( handle );
+            handle = ResolveIOHandle( handle );
             tracer.Trace( "  handle %04x, mapped %04x, bytes %04x\n", cpu.get_bx(), handle, cpu.get_cx() );
             size_t index = FindFileEntryIndex( handle );
+            if ( (size_t) -1 != index && 1 == ( g_fileEntries[index].mode & 3 ) )
+            {
+                cpu.set_ax( 5 );
+                cpu.set_carry( true );
+                return;
+            }
+
             if ( ( handle <= 4 ) && ( (size_t) -1 == index ) )
             {
                 // reserved handles. 0-4 are reserved in DOS stdin, stdout, stderr, stdaux, stdprn
@@ -6892,21 +6942,22 @@ void handle_int_21( uint8_t c )
 
             cpu.set_carry( false );
             uint16_t handle = cpu.get_bx();
-            handle = MapFileHandleCobolHack( handle );
+            handle = ResolveIOHandle( handle, true );
             tracer.Trace( "  handle %04x, mapped %04x, bytes %04x\n", cpu.get_bx(), handle, cpu.get_cx() );
             size_t index = FindFileEntryIndex( handle );
+            if ( (size_t) -1 != index && 0 == ( g_fileEntries[index].mode & 3 ) )
+            {
+                cpu.set_ax( 5 );
+                cpu.set_carry( true );
+                return;
+            }
+
 
             if ( ( handle <= 4 ) && ( (size_t) -1 == index ) )
             {
                 cpu.set_ax( cpu.get_cx() );
 
                 // reserved handles. 0-4 are reserved in DOS stdin, stdout, stderr, stdaux, stdprn
-
-                if ( DOS_HANDLE_INVALID == g_builtInHandles[ handle ] ) // if it's been closed, don't write
-                {
-                    tracer.Trace( "attempt to write to closed handle %04x\n", handle );
-                    return;
-                }
 
                 uint8_t * p = cpu.flat_address8( cpu.get_ds(), cpu.get_dx() );
 
@@ -6994,6 +7045,7 @@ void handle_int_21( uint8_t c )
 
                 cpu.set_ax( 0 );
 
+                fseek( fp, 0, SEEK_CUR );
                 size_t numWritten = fwrite( p, len, 1, fp );
                 if ( numWritten || ( 0 == len ) )
                 {
@@ -7059,7 +7111,7 @@ void handle_int_21( uint8_t c )
             // on failure, set carry flag and set ax to a DOS error code
 
             uint16_t handle = cpu.get_bx();
-            handle = MapFileHandleCobolHack( handle );
+            handle = ResolveIOHandle( handle );
             int32_t offset = ( ( (int32_t) cpu.get_cx() ) << 16 ) | cpu.get_dx();
             tracer.Trace( "  move file pointer; original handle %04x, mapped handle %04x, offset %d\n", cpu.get_bx(), handle, offset );
 
@@ -7190,7 +7242,7 @@ void handle_int_21( uint8_t c )
 
             uint8_t subfunction = cpu.al();
             // handles 0-4 are reserved in DOS stdin, stdout, stderr, stdaux, stdprn
-            uint16_t handle = cpu.get_bx();
+            uint16_t handle = ResolveIOHandle( cpu.get_bx() );
             cpu.set_carry( false );
 
             tracer.Trace( "  ioctl subfunction %u, get device information for handle %04x\n", subfunction, handle );
@@ -7286,140 +7338,33 @@ void handle_int_21( uint8_t c )
             return;
         }
         case 0x45:
-        {
-            // create duplicate handle (dup)
-
-            cpu.set_carry( true );
-            uint16_t existing_handle = cpu.get_bx();
-            size_t index = FindFileEntryIndex( existing_handle );
-            if ( ( existing_handle <= 4 ) && ( (size_t) -1 == index ) )
-            {
-                uint16_t new_handle = FindFirstFreeFileHandle();
-                if ( new_handle <= 4 )
-                    g_builtInHandles[ new_handle ] = existing_handle;
-                else
-                    new_handle = existing_handle;
-
-                cpu.set_carry( false );
-                cpu.set_ax( new_handle );
-                tracer.Trace( "  successfully created duplicate handle of %04x as %04x\n", existing_handle, cpu.get_ax() );
-                trace_all_open_files();
-            }
-            else if ( -1 != index )
-            {
-                FileEntry & entry = g_fileEntries[ index ];
-                FILE * fp = fopen( entry.path, ( 0 != entry.mode ) ? "r+b" : "rb" );
-                if ( fp )
-                {
-                    FileEntry fe = {0};
-                    strcpy( fe.path, entry.path );
-                    fe.fp = fp;
-                    fe.handle = FindFirstFreeFileHandle();
-                    MarkBuiltInBusy( fe.handle );
-                    fe.mode = entry.mode;
-                    fe.seg_process = g_currentPSP;
-                    g_fileEntries.push_back( fe );
-                    SortFileHandles();
-                    cpu.set_ax( fe.handle );
-                    cpu.set_carry( false );
-                    tracer.Trace( "  successfully created duplicate handle of %04x as %04x\n", existing_handle, cpu.get_ax() );
-                    trace_all_open_files();
-                }
-                else
-                {
-                    cpu.set_ax( 2 ); // file not found
-                    tracer.Trace( "  ERROR: attempt to duplicate file handle failed opening file %s error %d: %s\n", entry.path, errno, strerror( errno ) );
-                }
-            }
-            else
-            {
-                cpu.set_ax( 2 ); // file not found
-                tracer.Trace( "  ERROR: attempt to duplicate non-existent handle %04x\n", existing_handle );
-            }
-
-            return;
-        }
         case 0x46:
         {
-            // force duplicate handle. BX: existing handle, CX: new handle
-            // on return, CF set on error with error code in AX
-
-            trace_all_open_files();
-            uint16_t hbx = MapFileHandleCobolHack( cpu.get_bx() );
-            uint16_t hcx = MapFileHandleCobolHack( cpu.get_cx() );
+            bool force = ( 0x46 == c );
+            uint16_t source = cpu.get_bx();
+            uint16_t systemHandle = ResolveFileHandle( source );
+            uint16_t count;
+            uint8_t * table = FileHandleTable( g_currentPSP, count );
+            uint16_t target = force ? cpu.get_cx() : FindFirstFreeFileHandle();
             cpu.set_carry( true );
-
-            tracer.Trace( "  if CX %02x is open, close it. Duplicate BX %02x and put new handle in CX\n", hcx, hbx );
-
-            if ( hbx <= 4 && hcx <= 4 )
-            {
-                // probably mapping stderr to stdout, etc. Ignore
-
-                g_builtInHandles[ hcx ] = hbx;
-                cpu.set_carry( false );
-            }
+            if ( !ValidSystemFile( systemHandle ) || ( force && target >= count ) )
+                cpu.set_ax( 6 );
+            else if ( DOS_HANDLE_INVALID == target )
+                cpu.set_ax( 4 );
             else
             {
-                if ( hcx > 4 )
+                if ( !force || source != target )
                 {
-                    size_t index = FindFileEntryIndex( hcx );
-                    if ( -1 != index )
-                    {
-                        FILE * fp = RemoveFileEntry( hcx );
-                        if ( fp )
-                        {
-                            tracer.Trace( "  closed CX file handle %04x, fp %p\n", hcx, fp );
-                            fclose( fp );
-                            UpdateHandleMap();
-                        }
-                    }
-                    else
-                        tracer.Trace( "  can't find CX handle to close\n" );
+                    // Acquire first: dup2 may replace the last visible alias of
+                    // the same system entry. It must not close/reopen the file.
+                    AddFileReference( g_currentPSP, systemHandle );
+                    if ( force && 0xff != table[target] )
+                        CloseFileHandle( target );
+                    table[target] = (uint8_t) systemHandle;
                 }
-
-                if ( hbx <= 4 )
-                {
-                    cpu.set_cx( hbx );
-                    cpu.set_carry( false );
-                    tracer.Trace( "  fake duplicate of built-in handle\n" );
-                    return;
-                }
-
-                size_t index = FindFileEntryIndex( hbx );
-                if ( -1 != index )
-                {
-                    FileEntry & entry = g_fileEntries[ index ];
-
-                    FILE * fp = fopen( entry.path, ( 0 != entry.mode ) ? "r+b" : "rb" );
-                    if ( fp )
-                    {
-                        FileEntry fe = {0};
-                        strcpy( fe.path, entry.path );
-                        fe.fp = fp;
-                        fe.handle = FindFirstFreeFileHandle();
-                        MarkBuiltInBusy( fe.handle );
-                        fe.mode = entry.mode;
-                        fe.seg_process = g_currentPSP;
-                        g_fileEntries.push_back( fe );
-                        SortFileHandles();
-                        cpu.set_cx( fe.handle );
-                        cpu.set_carry( false );
-                        tracer.Trace( "  successfully created duplicate handle of %04x as %04x\n", hbx, cpu.get_cx() );
-                        trace_all_open_files();
-                    }
-                    else
-                    {
-                        cpu.set_ax( 2 ); // file not found
-                        tracer.Trace( "  ERROR: attempt to duplicate file handle failed opening file %s error %d: %s\n", entry.path, errno, strerror( errno ) );
-                    }
-                }
-                else
-                {
-                    cpu.set_ax( 2 ); // file not found
-                    tracer.Trace( "  ERROR: attempt to duplicate non-existent handle %04x\n", hbx );
-                }
+                if ( !force ) cpu.set_ax( target );
+                cpu.set_carry( false );
             }
-
             return;
         }
         case 0x47:
@@ -8005,6 +7950,7 @@ void handle_int_21( uint8_t c )
             psp->topOfMemory = cpu.get_si();
             psp->comAvailable = 0xffff;               // .com programs bytes available in segment
 
+            InheritFileHandles( cpu.get_dx(), g_currentPSP );
             g_currentPSP = cpu.get_dx();
             return;
         }
@@ -8053,7 +7999,7 @@ void handle_int_21( uint8_t c )
             //
 
             cpu.set_carry( true );
-            uint16_t handle = cpu.get_bx();
+            uint16_t handle = ResolveIOHandle( cpu.get_bx() );
             const char * path = FindFileEntryPath( handle );
             if ( path )
             {
@@ -8254,22 +8200,55 @@ void handle_int_21( uint8_t c )
         }
         case 0x67:
         {
-            // set handle count. bx = number of allowed handles
-            // ignore this since ntvdm supports unlimited handles anyway
-            // The Intel C compiler v4.5 is the only app I've tested that calls this function
-
+            // DOS 3.3 handle tables may live outside the PSP. Never discard an
+            // open slot while shrinking, and keep the embedded minimum of 20.
+            uint16_t requested = get_max( cpu.get_bx(), (uint16_t) 20 );
+            uint16_t previous;
+            uint8_t * oldTable = FileHandleTable( g_currentPSP, previous );
             cpu.set_carry( false );
+            if ( requested == previous )
+                return;
+            for ( uint16_t h = requested; h < previous; h++ )
+                if ( 0xff != oldTable[h] )
+                {
+                    cpu.set_ax( 4 );
+                    cpu.set_carry( true );
+                    return;
+                }
+            vector<uint8_t> saved( oldTable, oldTable + get_min( previous, requested ) );
+            uint16_t allocated = 0;
+            if ( requested > 20 )
+            {
+                uint16_t largest;
+                allocated = AllocateMemory( (uint16_t)( ( (uint32_t) requested + 15 ) / 16 ), largest );
+                if ( !allocated )
+                {
+                    cpu.set_ax( 8 );
+                    cpu.set_carry( true );
+                    return;
+                }
+            }
+            DOSPSP * psp = (DOSPSP *) cpu.flat_address( g_currentPSP, 0 );
+            uint8_t * table = allocated ? cpu.flat_address8( allocated, 0 ) : psp->fileHandles;
+            memset( table, 0xff, requested );
+            if ( !saved.empty() ) memcpy( table, saved.data(), saved.size() );
+            psp->handleArraySize = requested;
+            psp->handleArrayPointer = allocated ? (uint32_t) allocated << 16 :
+                ( (uint32_t) g_currentPSP << 16 ) | offsetof( DOSPSP, fileHandles );
+            uint16_t oldAllocation = ProcessFiles( g_currentPSP ).tableSegment;
+            ProcessFiles( g_currentPSP ).tableSegment = allocated;
+            if ( oldAllocation ) FreeMemory( oldAllocation );
             return;
         }
         case 0x68:
         {
-            // FFlush -- commit file
-            // BX: file handle
-            // on return, Carry Flag cleared on success and set on failure with error code in AX
-            // Just flush all files and return success
-
-            fflush( 0 );
-            cpu.set_carry( false );
+            uint16_t systemHandle = ResolveFileHandle( cpu.get_bx() );
+            size_t index = FindFileEntryIndex( systemHandle );
+            bool ok = systemHandle <= 4;
+            if ( (size_t) -1 != index )
+                ok = !g_fileEntries[index].fp || ( 0 == fflush( g_fileEntries[index].fp ) );
+            cpu.set_carry( !ok );
+            if ( !ok ) cpu.set_ax( ValidSystemFile( systemHandle ) ? 5 : 6 );
             return;
         }
         case 0xdd:
@@ -8611,11 +8590,7 @@ void InitializePSP( uint16_t segment, const char * acAppArgs, uint8_t lenAppArgs
     psp->segEnvironment = segEnvironment;
     memset( 1 + (char *) & ( psp->firstFCB ), ' ', 11 );
     memset( 1 + (char *) & ( psp->secondFCB ), ' ', 11 );
-    psp->handleArraySize = 20;
-    psp->handleArrayPointer = offsetof( DOSPSP, fileHandles );
-    memset( & ( psp->fileHandles[0] ), 0xff, sizeof( psp->fileHandles ) );
-    for ( uint8_t x = 0; x <= 4; x++ )
-        psp->fileHandles[ x ] = x;
+    InheritFileHandles( segment, g_currentPSP == segment ? 0 : g_currentPSP );
 
     // put the first argument in the first fcb if it looks like it may be an 8.3 filename
 
@@ -8877,6 +8852,7 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
         if ( file_size > ( 65536 - 0x100) )
         {
             tracer.Trace( "can't read .com file into RAM -- it's too big!\n" );
+            CloseProcessFiles( ComSegment );
             FreeMemory( ComSegment );
             return 0;
         }
@@ -8885,6 +8861,7 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
         if ( 1 != blocks_read )
         {
             tracer.Trace( "can't read .com file into RAM, error %d\n", errno );
+            CloseProcessFiles( ComSegment );
             FreeMemory( ComSegment );
             return 0;
         }
@@ -9027,6 +9004,7 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
         if ( 1 != blocks_read )
         {
             tracer.Trace( "  can't read input exe file image, error %d", errno );
+            CloseProcessFiles( DataSegment );
             FreeMemory( DataSegment );
             return 0;
         }
@@ -9039,6 +9017,7 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
             if ( 1 != blocks_read )
             {
                 tracer.Trace( "  can't read input exe file relocation data, error %d", errno );
+                CloseProcessFiles( DataSegment );
                 FreeMemory( DataSegment );
                 return 0;
             }
