@@ -321,30 +321,32 @@ class CDJLTrace
         static char * RenderNumberWithCommas( int64_t n, char * pc )
         {
             char actmp[ 32 ];
-            int64_t orig = n;
+            char acpart[ 32 ]; // large enough for any 64-bit value, so snprintf can never truncate
 
             if ( 0 == n )
             {
                 strcpy( pc, "0" );
                 return pc;
             }
-            else if ( n < 0 )
-                n = -n;
+
+            // negate in unsigned arithmetic so INT64_MIN doesn't overflow
+            uint64_t u = ( n < 0 ) ? ( 0 - (uint64_t) n ) : (uint64_t) n;
 
             pc[ 0 ] = 0;
 
-            while ( 0 != n )
+            while ( 0 != u )
             {
                 strcpy( actmp, pc );
-                if ( n >= 1000 )
-                    snprintf( pc, 5, ",%03lld", n % 1000 );
+                if ( u >= 1000 )
+                    snprintf( acpart, sizeof( acpart ), ",%03llu", (unsigned long long) ( u % 1000 ) );
                 else
-                    snprintf( pc, 4, "%lld", n );
+                    snprintf( acpart, sizeof( acpart ), "%llu", (unsigned long long) u );
+                strcpy( pc, acpart );
                 strcat( pc, actmp );
-                n /= 1000;
+                u /= 1000;
             }
 
-            if ( orig < 0 )
+            if ( n < 0 )
             {
                 strcpy( actmp, pc );
                 strcpy( pc, "-" );
