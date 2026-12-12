@@ -59,6 +59,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -69,6 +70,10 @@ UNDOCUMENTED_OPCODES = {
     "6B", "6C", "6D", "6E", "6F", "C0", "C1", "C8", "C9", "D0.6", "D1.6",
     "D2.6", "D3.1", "D3.5", "D3.6", "D6", "F6.1", "F7.1", "FF.7",
 }
+
+# Upstream test files are named for their opcode, with a ModRM reg field for group opcodes (00, D0.6).
+# v1 also holds metadata.json, which isn't a test file. test86 needs the opcode in the file name too.
+OPCODE_FILE = re.compile(r"^[0-9A-F]{2}(\.[0-7])?\.json(\.gz)?$")
 
 REG_ORDER = ["ax", "bx", "cx", "dx", "cs", "ss", "ds", "es",
              "sp", "bp", "si", "di", "ip", "flags"]
@@ -131,10 +136,9 @@ def main():
     if split_undocumented:
         os.makedirs(undoc_dir, exist_ok=True)
 
-    src_files = sorted(f for f in os.listdir(src_dir)
-                        if f.endswith(".json") or f.endswith(".json.gz"))
+    src_files = sorted(f for f in os.listdir(src_dir) if OPCODE_FILE.match(f))
     if not src_files:
-        print(f"no .json/.json.gz files found in {src_dir}")
+        print(f"no opcode .json/.json.gz files found in {src_dir}")
         sys.exit(1)
 
     for i, fname in enumerate(src_files, 1):
