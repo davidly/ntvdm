@@ -126,7 +126,7 @@ struct i8086
         _bc = _b0 = _b1 = _mod = _reg = _rm = 0;
         _effective_offset = 0;
         fCarry = fParityEven = fAuxCarry = fZero = fSign = fTrap = fInterrupt = fDirection = fOverflow = fIgnoreTrap = false;
-        cycles = 0;
+        cycles = fpu_ready = 0;
         fSyscallEnabled = false;
         reset_disassembler();
     } //reset
@@ -270,6 +270,7 @@ struct i8086
 
     uint8_t * reg8_pointers[ 8 ];
     uint16_t * reg16_pointers[ 8 ];
+    uint64_t fpu_ready; // 8087 completion time relative to the current emulate() call
     uint64_t cycles;  // # of cycles executed so far during a call to emulate()
 
     void decode_instruction( uint8_t * pcode )
@@ -711,6 +712,7 @@ struct i8086
         void AddCycles( uint8_t amount ) {}
         void AddMemCycles( uint8_t amount ) {}
     #endif
+    void execute_8087();
     void RemoveOpcodeCycles(); // undoes the automatic per-opcode-fetch base cost for _b0; used when a rep prefix
                                 // means that cost was already covered by the prefix byte's own base cost instead
 

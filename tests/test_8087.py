@@ -1,5 +1,6 @@
 """Small DOS guests for the optional math coprocessor. No assembler required."""
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -110,6 +111,62 @@ class CoprocessorTests(unittest.TestCase):
         result = self.guest(code, struct.pack('<hhhh', 9, 8, 3, 10), 10)
         a, b, c, r, sw = struct.unpack('<5H', result)
         self.assertEqual((a, b, c, r, sw & 0x4700), (3, 1, 3, 1, 0x4200))
+
+    def test_busy_poll(self):
+        # FNSTSW memory samples BUSY without waiting. Repeat to ensure that
+        # the first poll did not drain the operation, then synchronize.
+        code = ('d9 e8 d9 fa dd 3e 00 08 dd 3e 02 08 9b dd 3e 04 08')
+        words = struct.unpack('<3H', self.guest(code, count=6))
+        self.assertEqual([w & 0x8000 for w in words], [0x8000, 0x8000, 0])
+
+
+class TimingTests(unittest.TestCase):
+    def cycles(self, code, step=False, enabled=True):
+        # Two initialized operands and an idle coprocessor before the test.
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = bytes.fromhex('d9 e8 d9 e8 9b ' + code + ' b8 00 4c cd 21')
+            (Path(tmp) / 'TIME.COM').write_bytes(binary)
+            args = ['-p', '-x']
+            if step:
+                args.append('-j')
+            if enabled:
+                args.append('-87')
+            r = run_dos(tmp, *args, 'TIME.COM')
+            self.assertEqual(r.returncode, 0, r.stdout)
+            match = re.search(rb'8086 cycles:\s*([0-9,]+)', r.stdout)
+            self.assertIsNotNone(match, r.stdout)
+            return int(match.group(1).replace(b',', b''))
+
+    def test_instruction_times(self):
+        base = self.cycles('')
+        for code, clocks in [
+                ('d8 c1', 85), ('d8 c9', 97), ('d8 f1', 198), ('d9 fa', 183),
+                ('d9 eb d8 c8', 19 + 138),  # pi * pi uses the long path
+                ('d9 f1', 950), ('d9 06 00 05', 6 + 43), ('dd 06 00 05', 6 + 46),
+                ('d9 16 00 05', 6 + 87), ('dd 36 00 05', 6 + 210)]:
+            with self.subTest(code=code):
+                self.assertEqual(self.cycles(code + ' 9b') - base, clocks)
+
+    def test_overlap_and_serialization(self):
+        base = self.cycles('')
+        self.assertEqual(self.cycles('9b') - base, 3)
+        self.assertEqual(self.cycles('d9 fa') - base, 2)  # ESC only, no final wait
+        self.assertEqual(self.cycles('d9 fa 9b 9b') - base, 183 + 3)
+        self.assertEqual(self.cycles('d9 fa ' + '90 ' * 20 + '9b') - base, 183)
+        self.assertEqual(self.cycles('d9 fa ' + '90 ' * 50 + '9b') - base, 2 + 200 + 3)
+        self.assertEqual(self.cycles('d9 fa d8 c1 9b') - base, 183 + 85)
+        self.assertEqual(self.cycles('d9 fa 90 d8 c1 9b', step=True) -
+                         self.cycles('', step=True), 183 + 85)
+
+    def test_slice_boundaries(self):
+        # The default 2000-cycle quantum ends inside this series.
+        for step in (False, True):
+            self.assertEqual(self.cycles('d9 fa ' * 30 + '9b', step) -
+                             self.cycles('', step), 30 * 183)
+
+    def test_disabled_timing(self):
+        self.assertEqual(self.cycles('d9 fa 9b', enabled=False) -
+                         self.cycles('', enabled=False), 1 + 4)
 
 
 class CompilerTests(unittest.TestCase):

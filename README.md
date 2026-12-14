@@ -53,9 +53,32 @@ continue to do so.
 The emulator supports an eight-register stack, 80-bit extended arithmetic,
 integer, floating-point and packed BCD transfers, comparisons, rounding,
 transcendental functions and real-mode state save/restore. It also accepts
-some later x87 instructions such as FNSTSW AX and FSIN. Operations complete
-synchronously. Use masked exceptions. There is no emulation of coprocessor
-interrupts, bus timing or all original 8087 infinity and rounding quirks.
+some later x87 instructions such as FNSTSW AX and FSIN. Use masked exceptions.
+Coprocessor interrupts and some original 8087 infinity and rounding quirks
+are not emulated.
+
+#### 8087 timing
+
+With `-87`, the cycle count used by `-p`, `-s` and `-x` includes an estimate
+of 8087 execution time. The model uses typical clocks from table S-19 in
+[Intel's 8086 Family User's Manual, Numerics Supplement](https://mark-ogden.uk/files/intel/publications/121586-001%20The%208086%20Family%20Users%20Manual%20Numerics%20Supplement-Jul80.pdf)
+plus the effective address cost for memory operands.
+
+The CPU can continue executing while the 8087 is busy. For example, FSQRT
+takes an estimated 183 clocks, including two CPU clocks to issue it. With
+an immediate FWAIT the total is 183. Inserting 80 clocks of CPU work before
+FWAIT still takes 183 clocks. Inserting 200 clocks takes 205 in total,
+including three clocks for the idle FWAIT.
+
+FWAIT and the next math operation wait for outstanding work. Memory forms
+of FNSTSW and FNSTCW can run concurrently, so FNSTSW can poll BUSY. The
+later FNSTSW AX form waits for the result. End a timed sequence with FWAIT
+to include the last operation's remaining clocks.
+
+Only timing overlaps. Register and memory results are written immediately.
+The model approximates later x87 instructions and omits bus contention,
+precise TEST pin polling, exception penalties and most operand-dependent
+timing variations.
 
 The DOS instruction handling is in `i8087.hxx`. The arithmetic in `x87.hxx`
 comes from [x64os](https://github.com/davidly/x64os/blob/ced53b4/x87.hxx),

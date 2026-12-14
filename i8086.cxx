@@ -34,7 +34,7 @@ uint8_t memory[ 0x10fff0 ];  // though only 0..fffff is addressable on the 8086
 i8086 cpu;
 static i8087 fpu;
 
-void i8086::enable_8087() { fpu.init(); fpu.enabled = true; }
+void i8086::enable_8087() { fpu_ready = 0; fpu.init(); fpu.enabled = true; }
 bool i8086::has_8087() const { return fpu.enabled; }
 static CDisassemble8086 g_Disassembler;
 
@@ -1184,6 +1184,45 @@ uint8_t i8086::trace_opcode_usage()
 } //trace_opcode_usage
 #endif //DEBUG
 
+void i8086::execute_8087()
+{
+#ifdef I8086_TRACK_CYCLES
+    RemoveOpcodeCycles();
+    // FNSTSW memory can poll BUSY. FNSTCW also runs independently.
+    // Serialize other operations, including the later AX form.
+    bool poll = _mod != 3 && _reg == 7 && ( _b0 == 0xdd || _b0 == 0xd9 );
+    if ( !poll && cycles < fpu_ready ) cycles = fpu_ready;
+#endif
+    uint16_t seg = 0, offset = 0;
+    if ( _mod != 3 )
+    {
+        offset = get_rm_ea();
+        bool direct = ( 0 == _mod && 6 == _rm );
+        seg = direct ? get_seg_value() : get_displacement_seg();
+        // get_rm_ea already charges for the base/index registers.
+        if ( direct ) AddCycles( 6 );
+        else if ( _mod ) AddCycles( 4 );
+    }
+    bool busy = false;
+#ifdef I8086_TRACK_CYCLES
+    unsigned clocks = fpu.clocks( *this, _b0, _b1, seg, offset );
+    if ( poll )
+    {
+        busy = cycles < fpu_ready;
+        cycles += clocks;
+    }
+    else
+    {
+        // Both processors start ESC together. Only the CPU's
+        // share is paid now. Other CPU work can overlap the rest.
+        fpu_ready = cycles + clocks;
+        cycles += _mod == 3 ? 2 : 8;
+    }
+#endif
+    if ( !fpu.execute( *this, _b0, _b1, seg, offset, busy ) )
+        unhandled_instruction();
+}
+
 uint64_t i8086::emulate( uint64_t maxcycles )
 {
     cycles = 0;
@@ -1496,7 +1535,16 @@ _prefix_set:
                 cs = b34();
                 continue;
             }
-            case 0x9b: break; // WAIT: coprocessor operations complete synchronously
+            case 0x9b: // WAIT
+#ifdef I8086_TRACK_CYCLES
+                if ( fpu.enabled )
+                {
+                    RemoveOpcodeCycles();
+                    cycles += 3;
+                    if ( cycles < fpu_ready ) cycles = fpu_ready;
+                }
+#endif
+                break;
             case 0x9c: { materializeFlags(); push( flags ); break; } // pushf
             case 0x9d: { flags = pop(); unmaterializeFlags(); break; } // popf
             case 0x9e: { op_sahf(); break; } // sahf -- stores a subset of flags from ah
@@ -1910,16 +1958,7 @@ _prefix_set:
             {
                 _bc++;
                 if ( fpu.enabled )
-                {
-                    uint16_t seg = 0, offset = 0;
-                    if ( _mod != 3 )
-                    {
-                        offset = get_rm_ea();
-                        seg = ( 0 == _mod && 6 == _rm ) ? get_seg_value() : get_displacement_seg();
-                    }
-                    if ( !fpu.execute( *this, _b0, _b1, seg, offset ) )
-                        unhandled_instruction();
-                }
+                    execute_8087();
                 else if ( isword() )
                     get_rm_ptr16();
                 else
@@ -2041,5 +2080,7 @@ _prefix_set:
     } //while
 
 _all_done:
+    // Carry only unfinished work across slices, including single-step mode.
+    fpu_ready = fpu_ready > cycles ? fpu_ready - cycles : 0;
     return cycles;
 } //emulate

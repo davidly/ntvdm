@@ -133,7 +133,7 @@ class i8087
         control = uint16_t( m.read( 2 ) );
         status = uint16_t( m.read( 2, 2 ) );
         top = ( status >> 11 ) & 7;
-        status &= ~0x3800;
+        status &= ~0xb800; // TOP is separate and BUSY follows the live timing state
         tags = uint16_t( m.read( 2, 4 ) );
         instruction = uint32_t( m.read( 2, 6 ) | ( ( m.read( 2, 8 ) & 0xf000 ) << 4 ) );
         opcode = uint16_t( m.read( 2, 8 ) & 0x7ff );
@@ -602,7 +602,81 @@ public:
         instruction = operand = 0;
     }
 
-    bool execute( i8086 & host, unsigned op, unsigned modrm, uint16_t seg, uint16_t offset )
+    // Intel 8086 Family User's Manual, Numerics Supplement (July 1980),
+    // table S-19. Typical clocks include ESC and average WAIT overhead,
+    // excluding effective address calculation. Read operands before execution.
+    unsigned clocks( i8086 & host, unsigned op, unsigned modrm, uint16_t seg, uint16_t offset ) const
+    {
+        unsigned field = ( modrm >> 3 ) & 7;
+        unsigned i = modrm & 7;
+        // Multiplication has a fast path for a 24-bit significand.
+        auto short_real = [this]( unsigned index )
+        {
+            return !( regs[physical( index )].sig & 0xffffffffffULL );
+        };
+        if ( modrm < 0xc0 )
+        {
+            // Columns are the ModR/M reg field. Zero denotes an unused encoding.
+            static const uint16_t mem[8][8] =
+            {
+                { 105, 118, 65, 68, 105, 105, 220, 221 }, // D8 real32
+                {  43,   0, 87, 89,  40,  10,  45,  15 }, // D9
+                { 125, 136, 85, 87, 125, 125, 236, 237 }, // DA int32
+                {  56,   0, 88, 90,   0,  57,   0,  55 }, // DB
+                { 110, 161, 70, 72, 110, 110, 225, 226 }, // DC real64
+                {  46,   0, 100, 102, 210,   0, 210,  15 }, // DD
+                { 120, 130, 80, 82, 120, 120, 230, 230 }, // DE int16
+                {  50,   0, 86, 88, 300,  64, 530, 100 }, // DF
+            };
+            if ( op == 0xdc && field == 1 )
+            {
+                Memory m = { host, seg, offset };
+                if ( short_real( 0 ) || !( m.read( 4 ) & 0x1fffffff ) ) return 120;
+            }
+            return mem[op - 0xd8][field];
+        }
+        if ( op == 0xd8 || op == 0xdc || op == 0xde )
+        {
+            if ( modrm == 0xd9 && op == 0xde ) return 50; // FCOMPP
+            if ( field == 1 )
+            {
+                bool fast = short_real( 0 ) || short_real( i );
+                return op == 0xde ? ( fast ? 100 : 142 ) : ( fast ? 97 : 138 );
+            }
+            // DC and DE reverse the two divide encodings relative to D8.
+            if ( field >= 6 )
+            {
+                bool reverse = ( op == 0xd8 ) ? field == 7 : field == 6;
+                return ( op == 0xde ? 202 : 198 ) + reverse;
+            }
+            if ( field == 2 ) return 45;
+            if ( field == 3 ) return 47;
+            return op == 0xde ? 90 : 85;
+        }
+        if ( op == 0xd9 && modrm >= 0xe0 )
+        {
+            // Approximate later FPREM1 with FPREM, and sine/cosine with FPTAN.
+            static const uint16_t special_clocks[32] =
+            {
+                 15,  14,   0,   0, 42,  17,  0,   0, // E0-E7
+                 18,  19,  18,  19, 21,  20, 14,   0, // E8-EE constants
+                500, 950, 450, 650, 50, 125,  9,   9, // F0-F7
+                125, 850, 183, 450, 45,  35, 450, 450, // F8-FF
+            };
+            return special_clocks[modrm - 0xe0];
+        }
+        if ( op == 0xdb ) return 5; // control
+        if ( op == 0xda ) return 50; // FUCOMPP
+        if ( op == 0xdf && modrm == 0xe0 ) return 15; // FNSTSW AX
+        if ( op == 0xd9 && modrm == 0xd0 ) return 13; // FNOP
+        if ( field == 0 ) return op == 0xd9 ? 20 : 11; // FLD or FFREE
+        if ( field == 1 ) return 12; // FXCH
+        if ( field == 2 ) return op == 0xdf ? 20 : 18; // FST(P)
+        if ( field == 3 ) return 20; // FSTP
+        return field == 4 ? 45 : 47; // FUCOM(P)
+    }
+
+    bool execute( i8086 & host, unsigned op, unsigned modrm, uint16_t seg, uint16_t offset, bool busy )
     {
         unsigned field = ( modrm >> 3 ) & 7;
         Memory m = { host, seg, offset };
@@ -616,7 +690,7 @@ public:
                 case 4: restore( m, op == 0xdd ); break;
                 case 5: if ( op == 0xdd ) return false; control = uint16_t( m.read( 2 ) ); break;
                 case 6: save( m, op == 0xdd ); break;
-                case 7: m.write( op == 0xdd ? sw() : control, 2 ); break;
+                case 7: m.write( op == 0xdd ? sw() | ( busy ? 0x8000 : 0 ) : control, 2 ); break;
             }
             return true;
         }
