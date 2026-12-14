@@ -39,10 +39,11 @@ prefetch queue effects. Multiply and divide use the slowest time in Intel's
 range, so the cycle count results are only an approximation.
 
 Using mips version 1.20 (a benchmark application from 1986 written by Chips
-and Technologies) if the clock was set to /s:4500000 (4.5 Mhz) the 8086
-emulator ran at about the same speed an actual 8088 running at 4.77Mhz. That
-measurement predates the change to 8086 timings, which made many instructions
-faster, so a lower rate would now match an 8088.
+and Technologies) if the clock is set to /s:3950000 (3.95 Mhz) the 8086
+emulator runs at about the same speed as an actual 8088 running at 4.77Mhz:
+mips reports 1.00 overall relative to the IBM PC. The categories range from
+0.88 for general instructions to 1.10 for memory to memory, since the 8088's
+extra bus cycles aren't modeled. At /s:4770000 the overall result is 1.20.
 
 Given  the  wide variability online regarding the  performance differences
 between the 8088 and 8086 (5%-50%) this seems quite close. 

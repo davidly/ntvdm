@@ -692,6 +692,7 @@ static void usage( char const * perr )
 #ifdef I8086_TRACK_CYCLES
     printf( "  -s:X             set processor speed in Hz.\n" );
     printf( "                     for 4.77 MHz 8086 use -s:4770000.\n" );
+    printf( "                     for 4.77 MHz 8088 use -s:3950000.\n" );
 #endif
 #ifndef _WIN32
     printf( "  -u               force DOS paths to be uppercase\n" );
