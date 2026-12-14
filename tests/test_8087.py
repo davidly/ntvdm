@@ -46,7 +46,7 @@ class CoprocessorTests(unittest.TestCase):
         for enabled in (False, True):
             bios, bda, value, cw = struct.unpack('<HHfH', self.guest(code, count=10, enabled=enabled))
             self.assertEqual((bios & 2, bda & 2), (2 * enabled,) * 2)
-            self.assertEqual((value, cw), (1.0, 0x37f) if enabled else (0, 0))
+            self.assertEqual((value, cw), (1.0, 0x3ff) if enabled else (0, 0))
 
     def test_register_arithmetic_and_pop(self):
         for opcode, result in [('c1', 10), ('c9', 16), ('e1', -6), ('e9', 6),
@@ -87,7 +87,7 @@ class CoprocessorTests(unittest.TestCase):
         code = ('d9 e8 d9 ee dd 36 00 08 df e0 a3 5e 08 dd 26 00 08 '
                 'df 1e 60 08 df 1e 62 08')
         result = self.guest(code, count=100)
-        self.assertEqual(struct.unpack_from('<HHH', result), (0x37f, 0x3000, 0x1fff))
+        self.assertEqual(struct.unpack_from('<HHH', result), (0x3ff, 0x3000, 0x1fff))
         self.assertEqual(struct.unpack_from('<HHH', result, 94), (0, 0, 1))
 
     def test_segment_override_and_wrap(self):
@@ -120,6 +120,70 @@ class CoprocessorTests(unittest.TestCase):
         self.assertEqual([w & 0x8000 for w in words], [0x8000, 0x8000, 0])
 
 
+    # Point INT 2 (NMI, the PC's 8087 interrupt) at a handler at 0520 that
+    # stores the status word at 0810, clears the exceptions and counts at 0812.
+    NMI = '31 c0 8e c0 26 c7 06 08 00 20 05 26 8c 0e 0a 00 '
+    HANDLER = bytes.fromhex('dd 3e 10 08 db e2 ff 06 12 08 cf')
+    # 1.5 * 2^16383, whose square overflows even the extended range.
+    HUGE = struct.pack('<QH', 0xc000000000000000, 0x7ffe)
+
+    def nmi_guest(self, code, cw, data=b'', count=20):
+        data = struct.pack('<H', cw) + data
+        return self.guest(self.NMI + code, data.ljust(0x20, b'\0') + self.HANDLER, count)
+
+    def test_unmasked_zero_divide_interrupts(self):
+        # IEM=0: FLDCW, 1/0 raises INT before WAIT and leaves the stack alone.
+        code = 'd9 2e 00 05 d9 e8 d9 ee d8 f9 9b dd 1e 00 08 9b'
+        value, _, sw, n = struct.unpack('<dQHH', self.nmi_guest(code, 0x037b))
+        self.assertEqual((value, sw & 0xff, n), (0.0, 0x84, 1))
+
+    def test_interrupt_disabled_holds_busy_until_wait(self):
+        # IEM=1: IR and BUSY stay set without an interrupt; WAIT forces INT.
+        code = ('d9 2e 00 05 d9 e8 d9 ee d8 f9 dd 3e 14 08 a1 12 08 a3 16 08 '
+                '9b dd 3e 18 08')
+        result = self.nmi_guest(code, 0x03fb, count=26)
+        handled, n, polled, before, after = struct.unpack_from('<5H', result, 16)
+        self.assertEqual((handled & 0xff, n, polled & 0x80ff, before, after & 0x80ff),
+                         (0x84, 1, 0x8084, 0, 0))
+
+    def test_clear_exceptions_cancels_request(self):
+        code = 'd9 2e 00 05 d9 e8 d9 ee d8 f9 db e2 dd 3e 14 08 9b'
+        polled, = struct.unpack_from('<H', self.nmi_guest(code, 0x03fb, count=22), 20)
+        n, = struct.unpack_from('<H', self.nmi_guest(code, 0x03fb), 18)
+        self.assertEqual((polled & 0x80ff, n), (0, 0))
+
+    def test_unmasked_overflow_wraps_register_exponent(self):
+        # The register keeps the significand with the exponent less 24576.
+        code = 'd9 2e 00 05 db 2e 02 05 d8 c8 9b db 3e 00 08 9b'
+        sig, exp, sw, n = struct.unpack('<QH6xHH', self.nmi_guest(code, 0x0377, self.HUGE))
+        self.assertEqual((sig, exp, sw & 0xff, n),
+                         (0x9000000000000000, 32767 + 16383 - 24576, 0x88, 1))
+
+    def test_unmasked_overflow_skips_store_and_pop(self):
+        code = 'd9 2e 00 05 db 2e 02 05 d9 1e 20 08 9b db 3e 00 08 9b'
+        result = self.nmi_guest(code, 0x0377, self.HUGE, count=0x24)
+        sw, n = struct.unpack_from('<HH', result, 16)
+        self.assertEqual((result[:10], result[0x20:], sw & 0x8f, (sw >> 11) & 7, n),
+                         (self.HUGE, bytes(4), 0x88, 7, 1))
+
+    def test_projective_infinity(self):
+        # FNINIT selects projective closure; FLDCW 13FF selects affine.
+        inf = struct.pack('<fH', float('inf'), 0x13ff)
+        compare = 'd9 06 00 05 d9 e8 de d9 df e0 a3 00 08 d9 1e 02 08'
+        test = 'd9 06 00 05 d9 e4 df e0 a3 00 08 d9 1e 02 08'
+        add = 'd9 06 00 05 d9 06 00 05 de c1 df e0 a3 00 08 d9 1e 02 08'
+        root = 'd9 06 00 05 d9 fa df e0 a3 00 08 d9 1e 02 08'
+        for code, projective, affine in [
+                (compare, 0x4501, 0x0100),  # not comparable, or 1 < inf
+                (test, 0x4501, 0),
+                (add, (1, 0xffc00000), (0, 0x7f800000)),
+                (root, (1, 0xffc00000), (0, 0x7f800000))]:
+            for mode, expected in (('', projective), ('d9 2e 04 05 ', affine)):
+                with self.subTest(code=code, mode=mode):
+                    sw, value = struct.unpack('<HI', self.guest('db e3 ' + mode + code, inf, 6))
+                    got = sw & 0x4701 if code in (compare, test) else (sw & 1, value)
+                    self.assertEqual(got, expected)
+
 class TimingTests(unittest.TestCase):
     def cycles(self, code, step=False, enabled=True):
         # Two initialized operands and an idle coprocessor before the test.
@@ -143,7 +207,13 @@ class TimingTests(unittest.TestCase):
                 ('d8 c1', 85), ('d8 c9', 97), ('d8 f1', 198), ('d9 fa', 183),
                 ('d9 eb d8 c8', 19 + 138),  # pi * pi uses the long path
                 ('d9 f1', 950), ('d9 06 00 05', 6 + 43), ('dd 06 00 05', 6 + 46),
-                ('d9 16 00 05', 6 + 87), ('dd 36 00 05', 6 + 210)]:
+                ('d9 16 00 05', 6 + 87), ('dd 36 00 05', 6 + 210),
+                ('d8 e1', 85), ('d8 e9', 87), ('dc e1', 87), ('dc e9', 85),  # FSUB/FSUBR
+                # Odd addresses cost two more bus cycles, or one for word operands.
+                ('d9 06 01 05', 6 + 43 + 8), ('df 06 01 05', 6 + 50 + 4),
+                ('d9 2e 01 05', 12 + 6 + 3),  # CPU-bound: ESC with a dummy read
+                ('d9 3e 01 05', 6 + 15 + 8 + 3), ('dd 36 01 05', 6 + 210 + 8),
+                ('dd 26 01 05', 6 + 210 + 8)]:
             with self.subTest(code=code):
                 self.assertEqual(self.cycles(code + ' 9b') - base, clocks)
 
@@ -153,7 +223,7 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(self.cycles('d9 fa') - base, 2)  # ESC only, no final wait
         self.assertEqual(self.cycles('d9 fa 9b 9b') - base, 183 + 3)
         self.assertEqual(self.cycles('d9 fa ' + '90 ' * 20 + '9b') - base, 183)
-        self.assertEqual(self.cycles('d9 fa ' + '90 ' * 50 + '9b') - base, 2 + 200 + 3)
+        self.assertEqual(self.cycles('d9 fa ' + '90 ' * 70 + '9b') - base, 2 + 70 * 3 + 3)
         self.assertEqual(self.cycles('d9 fa d8 c1 9b') - base, 183 + 85)
         self.assertEqual(self.cycles('d9 fa 90 d8 c1 9b', step=True) -
                          self.cycles('', step=True), 183 + 85)
@@ -163,6 +233,20 @@ class TimingTests(unittest.TestCase):
         for step in (False, True):
             self.assertEqual(self.cycles('d9 fa ' * 30 + '9b', step) -
                              self.cycles('', step), 30 * 183)
+
+    def test_cpu_times(self):
+        # Intel's 8086 table for even addresses, plus effective address time.
+        base = self.cycles('', enabled=False)
+        for code, clocks in [
+                ('90', 3), ('50 58', 11 + 8), ('01 d8', 3), ('03 07', 9 + 5),
+                ('01 07', 16 + 5), ('83 c0 01', 4), ('83 07 01', 17 + 5), ('83 3f 01', 10 + 5),
+                ('8b 00', 8 + 7), ('8b 01', 8 + 8), ('8b 40 02', 8 + 11), ('8b 06 00 05', 8 + 6),
+                ('26 8b 07', 2 + 8 + 5), ('a1 00 05', 10), ('8d 40 02', 2 + 11),
+                ('f7 27', 139 + 5), ('ff 07', 15 + 5), ('ff 37 8f 07', 16 + 5 + 17 + 5),
+                ('9c 9d', 10 + 8), ('e8 00 00 58', 19 + 8)]:
+            with self.subTest(code=code):
+                self.assertEqual(self.cycles('bb 00 05 31 f6 31 ff ' + code, enabled=False) -
+                                 self.cycles('bb 00 05 31 f6 31 ff', enabled=False), clocks)
 
     def test_disabled_timing(self):
         self.assertEqual(self.cycles('d9 fa 9b', enabled=False) -

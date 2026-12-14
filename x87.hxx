@@ -295,6 +295,17 @@ struct ext80 {
   static X87_EXT80_FORCEINLINE uint16_t get_control_word() { return control_word_ref(); }
   static X87_EXT80_FORCEINLINE void set_control_word(uint16_t cw) { control_word_ref() = cw; }
 
+  // When enabled, round_pack gives the unmasked response to overflow and underflow for a register destination:
+  // the rounded result with its exponent adjusted by 24576 (8087 Numerics Supplement, table S-6). The caller
+  // enables it only around one arithmetic operation whose result goes to a register.
+  static constexpr uint16_t CW_UM = 0x0010u;
+  static constexpr uint16_t CW_OM = 0x0008u;
+  static constexpr int EXP_WRAP = 24576;
+  static X87_EXT80_FORCEINLINE bool& exponent_wrap_ref() {
+    static bool wrap = false;
+    return wrap;
+  }
+
   // PC
   static X87_EXT80_FORCEINLINE uint16_t get_pc_bits() { return (uint16_t)(control_word_ref() & CW_PC_MASK); }
   static X87_EXT80_FORCEINLINE void set_pc_bits(uint16_t pc_bits) {
@@ -1771,6 +1782,18 @@ private:
 
     ext80 r;
     r.sign = sign;
+    const uint16_t cw = control_word_ref();
+    const bool wrap_under = exponent_wrap_ref() && !(cw & CW_UM) && e_rounded < 1 - EXP_BIAS;
+    const bool wrap_over = exponent_wrap_ref() && !(cw & CW_OM) && e_rounded + EXP_BIAS >= EXP_INF_NAN;
+    if (wrap_under || wrap_over) {
+      // Unmasked: tininess alone signals underflow. Keep the precision-rounded significand and adjust the exponent.
+      raise((uint16_t)(wrap_under ? SW_UE : SW_OE));
+      if (inexact) raise(SW_PE);
+      if (up) raise(SW_C1);
+      r.exp = (uint16_t)(e_rounded + EXP_BIAS + (wrap_under ? EXP_WRAP : -EXP_WRAP));
+      r.sig = main << (64 - P);
+      return r;
+    }
     if (e_rounded < 1 - EXP_BIAS) {
       // Tiny: round v again so its last bit has the weight of a denormal's, 2^(1 - EXP_BIAS - 63), or more
       // with reduced precision.

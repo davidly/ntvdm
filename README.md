@@ -30,14 +30,19 @@ CPUs that have validation suites.  But I have done a fair bit of testing of
 different  applications  and compared instruction and register traces  with
 other emulators.
 
-The emulator can simulate running at a given clock rate, however the number
-of cycles needed for each instruction varies widely between various sources.
-The code doesn't check for misaligned memory access and doesn't get details of
-mult/div operations correct, so the cycle count results are only an aproximation. 
+The emulator can simulate running at a given clock rate. Cycle counts follow
+the 8086 instruction timings in table 2-21 of Intel's iAPX 86,88 User's Manual
+(1981), with the effective address costs of table 2-20. Those are 8086 times
+for even-addressed operands. The code doesn't charge the extra bus cycle for
+misaligned word accesses, the 8088's extra cycle for every word transfer, or
+prefetch queue effects. Multiply and divide use the slowest time in Intel's
+range, so the cycle count results are only an approximation.
 
 Using mips version 1.20 (a benchmark application from 1986 written by Chips
-and Technologies) if the clock is set to /s:4500000 (4.5 Mhz) the 8086
-emulator runs at about the same speed an actual 8088 running at 4.77Mhz.
+and Technologies) if the clock was set to /s:4500000 (4.5 Mhz) the 8086
+emulator ran at about the same speed an actual 8088 running at 4.77Mhz. That
+measurement predates the change to 8086 timings, which made many instructions
+faster, so a lower rate would now match an 8088.
 
 Given  the  wide variability online regarding the  performance differences
 between the 8088 and 8086 (5%-50%) this seems quite close. 
@@ -53,16 +58,41 @@ continue to do so.
 The emulator supports an eight-register stack, 80-bit extended arithmetic,
 integer, floating-point and packed BCD transfers, comparisons, rounding,
 transcendental functions and real-mode state save/restore. It also accepts
-some later x87 instructions such as FNSTSW AX and FSIN. Use masked exceptions.
-Coprocessor interrupts and some original 8087 infinity and rounding quirks
-are not emulated.
+some later x87 instructions such as FNSTSW AX and FSIN. Some original 8087
+rounding quirks are not emulated.
+
+FNINIT sets the 8087 control word 03FFh: all exceptions masked, interrupts
+disabled (IEM) and projective infinity. In projective mode, comparing or
+testing infinity, adding infinities, subtracting them and the square root of
+infinity are invalid operations. Set bit 12 of the control word for affine
+infinity, as later x87 chips always use.
+
+An unmasked exception gets the 8087's unmasked response:
+ * Invalid operation, divide by zero and denormal are detected before the
+   operation. The registers, stack and memory are left unchanged.
+ * Overflow and underflow to a register store the result with its exponent
+   wrapped by 24576. A store to memory writes nothing and doesn't pop.
+ * Precision stores the rounded result.
+
+The interrupt request bit (80h) of the status word is then set. As on a PC or
+XT, the 8087's interrupt is delivered as an NMI through INT 2. With IEM clear,
+it arrives right after the instruction for exceptions detected before the
+operation, or when the operation completes for the others. With IEM set, BUSY
+stays set and the interrupt waits for the next FWAIT. FNCLEX, FNSAVE and
+FNINIT clear the request. For example, Turbo C 2.0 `-f87` unmasks divide by
+zero, so 1.0/0 ends with "Floating point error: Divide by 0." Unless a program
+hooks INT 2, the emulator's default handler returns and the program continues.
 
 #### 8087 timing
 
 With `-87`, the cycle count used by `-p`, `-s` and `-x` includes an estimate
 of 8087 execution time. The model uses typical clocks from table S-19 in
 [Intel's 8086 Family User's Manual, Numerics Supplement](https://mark-ogden.uk/files/intel/publications/121586-001%20The%208086%20Family%20Users%20Manual%20Numerics%20Supplement-Jul80.pdf)
-plus the effective address cost for memory operands.
+plus the effective address cost for memory operands. An odd-addressed operand
+adds one 4-clock bus cycle for 16-bit loads, 16-bit integer arithmetic and
+FLDCW, and two for other memory forms, including FSAVE and FRSTOR (S-19's
+transfer counts). The CPU's dummy read of an odd address adds 4 clocks to its
+own share.
 
 The CPU can continue executing while the 8087 is busy. For example, FSQRT
 takes an estimated 183 clocks, including two CPU clocks to issue it. With
@@ -78,7 +108,8 @@ to include the last operation's remaining clocks.
 Only timing overlaps. Register and memory results are written immediately.
 The model approximates later x87 instructions and omits bus contention,
 precise TEST pin polling, exception penalties and most operand-dependent
-timing variations.
+timing variations. Transcendental instructions don't wrap exponents on an
+unmasked overflow or underflow.
 
 The DOS instruction handling is in `i8087.hxx`. The arithmetic in `x87.hxx`
 comes from [x64os](https://github.com/davidly/x64os/blob/ced53b4/x87.hxx),

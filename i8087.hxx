@@ -7,17 +7,30 @@ class i8087
 {
     using Real = x87::ext80;
     enum : uint16_t { C0 = 0x100, C1 = 0x200, C2 = 0x400, C3 = 0x4000, CC = C0 | C1 | C2 | C3 };
+    // Status IR (interrupt request), control IEM (interrupt-enable mask) and IC (infinity control).
+    enum : uint16_t { IR = 0x80, IEM = 0x80, IC = 0x1000, BEFORE = Real::SW_IE | Real::SW_DE | Real::SW_ZE };
     Real regs[8];
     uint16_t control, status, tags;
     unsigned top;
     uint32_t instruction, operand;
     uint16_t opcode;
 
+    // Stores of one instruction, held until its exceptions are known. An unmasked
+    // exception detected before execution (or an unmasked overflow or underflow
+    // of a store) leaves memory unchanged.
+    struct Pending
+    {
+        unsigned n = 0;
+        uint16_t off[ 16 ];
+        uint8_t value[ 16 ];
+    };
+
     // Keep offsets 16-bit even within a ten-byte operand or a 94-byte save area.
     struct Memory
     {
         i8086 & cpu;
         uint16_t seg, off;
+        Pending * pending = nullptr;
 
         uint64_t read( unsigned n, unsigned at = 0 ) const
         {
@@ -30,7 +43,16 @@ class i8087
         void write( uint64_t v, unsigned n, unsigned at = 0 ) const
         {
             for ( unsigned i = 0; i < n; ++i )
-                cpu.setmbyte( seg, uint16_t( off + at + i ), uint8_t( v >> ( 8 * i ) ) );
+            {
+                uint16_t o = uint16_t( off + at + i );
+                if ( pending && pending->n < 16 )
+                {
+                    pending->off[ pending->n ] = o;
+                    pending->value[ pending->n++ ] = uint8_t( v >> ( 8 * i ) );
+                }
+                else
+                    cpu.setmbyte( seg, o, uint8_t( v >> ( 8 * i ) ) );
+            }
         }
 
         Real extended( unsigned at = 0 ) const
@@ -284,9 +306,18 @@ class i8087
         pop();
     }
 
+    // The 8087 defaults to projective closure, with one unsigned infinity.
+    bool projective() const { return !( control & IC ); }
+
     void compare( Real a, Real b, bool quiet = false )
     {
         const uint16_t codes[] = { 0, C0, C3, C0 | C2 | C3 };
+        if ( projective() && !a.is_nan() && !b.is_nan() && ( a.is_inf() || b.is_inf() ) )
+        {
+            // Projective infinity cannot be compared, even with itself (table S-32).
+            status = ( status & ~CC ) | codes[ 3 ] | Real::SW_IE;
+            return;
+        }
         unsigned result = Real::compare( a, b );
         status = ( status & ~CC ) | codes[result];
         if ( result == 3 && ( !quiet || a.is_snan() || b.is_snan() ) ) status |= Real::SW_IE;
@@ -296,15 +327,29 @@ class i8087
     void arithmetic( unsigned op, unsigned dest, Real rhs, bool drop )
     {
         Real lhs = get( dest );
-        switch ( op )
+        bool add_or_sub = op == 0 || op == 4 || op == 5;
+        if ( add_or_sub && projective() && lhs.is_inf() && rhs.is_inf() )
         {
-            case 0: put( dest, lhs + rhs ); break;
-            case 1: put( dest, lhs * rhs ); break;
-            case 2: case 3: compare( lhs, rhs ); break;
-            case 4: put( dest, lhs - rhs ); break;
-            case 5: put( dest, rhs - lhs ); break;
-            case 6: put( dest, lhs / rhs ); break;
-            case 7: put( dest, rhs / lhs ); break;
+            // Two projective infinities have no defined sum or difference.
+            status |= Real::SW_IE;
+            put( dest, indefinite() );
+        }
+        else
+        {
+            // The result goes to a register, so unmasked overflow and underflow
+            // store it with an adjusted exponent.
+            Real::exponent_wrap_ref() = true;
+            switch ( op )
+            {
+                case 0: put( dest, lhs + rhs ); break;
+                case 1: put( dest, lhs * rhs ); break;
+                case 2: case 3: compare( lhs, rhs ); break;
+                case 4: put( dest, lhs - rhs ); break;
+                case 5: put( dest, rhs - lhs ); break;
+                case 6: put( dest, lhs / rhs ); break;
+                case 7: put( dest, rhs / lhs ); break;
+            }
+            Real::exponent_wrap_ref() = false;
         }
         if ( drop || op == 3 ) pop();
     }
@@ -435,7 +480,12 @@ class i8087
         if ( op == 0xe0 ) { put( 0, -x ); return; }
         if ( op == 0xe1 ) { put( 0, x.abs() ); return; }
         if ( op == 0xe4 ) { compare( x, Real::make_zero() ); return; }
-        if ( op == 0xfa ) { put( 0, Real::sqrt( x ) ); return; }
+        if ( op == 0xfa )
+        {
+            if ( projective() && x.is_inf() ) { status |= Real::SW_IE; put( 0, indefinite() ); }
+            else put( 0, Real::sqrt( x ) );
+            return;
+        }
         if ( op == 0xfc )
         {
             Real r = x.round_mode( control );
@@ -591,12 +641,19 @@ class i8087
         return true;
     }
 
+    bool int_output = false;
+
 public:
     bool enabled = false;
+    // Whether the last unmasked exception was detected after the computation
+    // (overflow, underflow or precision) rather than before it.
+    bool exception_after = false;
 
+    // Table S-7: projective closure, nearest, 64 bits, interrupts disabled and
+    // all exceptions masked. Later coprocessors use 0x037f.
     void init()
     {
-        control = 0x037f;
+        control = 0x03ff;
         tags = 0xffff;
         top = status = opcode = 0;
         instruction = operand = 0;
@@ -606,6 +663,20 @@ public:
     // table S-19. Typical clocks include ESC and average WAIT overhead,
     // excluding effective address calculation. Read operands before execution.
     unsigned clocks( i8086 & host, unsigned op, unsigned modrm, uint16_t seg, uint16_t offset ) const
+    {
+        unsigned t = table_clocks( host, op, modrm, seg, offset );
+        // On an 8086 an odd-addressed operand takes two more 4-clock bus
+        // cycles (one for word operands), from the S-19 transfer counts.
+        if ( modrm < 0xc0 && ( offset & 1 ) )
+        {
+            unsigned field = ( modrm >> 3 ) & 7;
+            bool word = op == 0xde || ( op == 0xdf && field == 0 ) || ( op == 0xd9 && field == 5 );
+            t += word ? 4 : 8;
+        }
+        return t;
+    }
+
+    unsigned table_clocks( i8086 & host, unsigned op, unsigned modrm, uint16_t seg, uint16_t offset ) const
     {
         unsigned field = ( modrm >> 3 ) & 7;
         unsigned i = modrm & 7;
@@ -651,7 +722,9 @@ public:
             }
             if ( field == 2 ) return 45;
             if ( field == 3 ) return 47;
-            return op == 0xde ? 90 : 85;
+            if ( op == 0xde ) return 90;
+            // FSUBR takes 87 clocks; DC reverses the subtract encodings.
+            return field == ( op == 0xd8 ? 5u : 4u ) ? 87 : 85;
         }
         if ( op == 0xd9 && modrm >= 0xe0 )
         {
@@ -676,10 +749,25 @@ public:
         return field == 4 ? 45 : 47; // FUCOM(P)
     }
 
+    // An unmasked exception with interrupts disabled holds BUSY until IR is cleared.
+    bool holding_busy() const { return ( status & IR ) && ( control & IEM ); }
+
+    // The INT output (figure S-16) is IR with interrupts enabled. If the CPU
+    // waits, the 8087 raises INT anyway to avoid an endless wait. Returns true
+    // when INT rises; the PC routes it to NMI.
+    bool update_interrupt( bool waiting )
+    {
+        bool line = ( status & IR ) && ( !( control & IEM ) || waiting );
+        bool rose = line && !int_output;
+        int_output = line;
+        return rose;
+    }
+
     bool execute( i8086 & host, unsigned op, unsigned modrm, uint16_t seg, uint16_t offset, bool busy )
     {
         unsigned field = ( modrm >> 3 ) & 7;
         Memory m = { host, seg, offset };
+        busy = busy || holding_busy();
 
         // Control and state instructions must see the preceding operation's
         // pointers, exception flags and condition codes (including C1).
@@ -694,22 +782,32 @@ public:
             }
             return true;
         }
-        if ( op == 0xdf && modrm == 0xe0 ) { host.set_ax( sw() ); return true; }
+        if ( op == 0xdf && modrm == 0xe0 ) { host.set_ax( uint16_t( sw() | ( busy ? 0x8000 : 0 ) ) ); return true; }
         if ( op == 0xd9 && modrm == 0xd0 ) return true;
         if ( op == 0xdb && modrm >= 0xe0 && modrm <= 0xe4 )
         {
             if ( modrm == 0xe0 ) control &= ~0x80; // FENI
             if ( modrm == 0xe1 ) control |= 0x80;  // FDISI
-            if ( modrm == 0xe2 ) status &= CC;     // FNCLEX
+            if ( modrm == 0xe2 ) status &= CC;     // FNCLEX, including IR
             if ( modrm == 0xe3 ) init();
             return true;
         }
 
         instruction = ( uint32_t( host.get_cs() ) << 4 ) + host.get_ip();
         opcode = uint16_t( ( ( op & 7 ) << 8 ) | modrm );
-        status &= ~C1;
+
+        // Track this instruction's exceptions apart from the sticky flags, and
+        // keep the state an unmasked "before" exception must leave unchanged.
+        Real saved_regs[ 8 ];
+        for ( unsigned i = 0; i < 8; ++i ) saved_regs[ i ] = regs[ i ];
+        uint16_t saved_status = status, saved_tags = tags;
+        unsigned saved_top = top;
+        status &= uint16_t( ~( C1 | 0x7f ) );
+        exception_after = false;
         Real::set_control_word( control );
         Real::clear_status();
+        Pending pending;
+        m.pending = &pending;
         bool ok;
         if ( modrm < 0xc0 )
         {
@@ -719,6 +817,32 @@ public:
         else
             ok = register_op( op, modrm, field, modrm & 7 );
         status |= Real::get_status();
+
+        uint16_t raised = status & 0x7f;
+        uint16_t unmasked = raised & ~control & 0x3f;
+        bool abort = ( unmasked & BEFORE ) ||
+                     ( ( unmasked & ( Real::SW_OE | Real::SW_UE ) ) && pending.n );
+        if ( abort )
+        {
+            // Registers, stack and memory appear as if the instruction had not
+            // run (section S.2). Over/underflow of a store also skips the pop.
+            for ( unsigned i = 0; i < 8; ++i ) regs[ i ] = saved_regs[ i ];
+            tags = saved_tags;
+            top = saved_top;
+            uint16_t flags = ( unmasked & BEFORE ) ? raised & ( BEFORE | 0x40 ) : raised;
+            status = saved_status | flags;
+        }
+        else
+        {
+            status |= saved_status & 0x7f;
+            for ( unsigned i = 0; i < pending.n; ++i )
+                host.setmbyte( seg, pending.off[ i ], pending.value[ i ] );
+        }
+        if ( unmasked )
+        {
+            status |= IR;
+            exception_after = !( unmasked & BEFORE );
+        }
         return ok;
     }
 };

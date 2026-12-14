@@ -126,7 +126,7 @@ struct i8086
         _bc = _b0 = _b1 = _mod = _reg = _rm = 0;
         _effective_offset = 0;
         fCarry = fParityEven = fAuxCarry = fZero = fSign = fTrap = fInterrupt = fDirection = fOverflow = fIgnoreTrap = false;
-        cycles = fpu_ready = 0;
+        cycles = fpu_ready = fpu_interrupt_due = 0;
         fSyscallEnabled = false;
         reset_disassembler();
     } //reset
@@ -271,6 +271,7 @@ struct i8086
     uint8_t * reg8_pointers[ 8 ];
     uint16_t * reg16_pointers[ 8 ];
     uint64_t fpu_ready; // 8087 completion time relative to the current emulate() call
+    uint64_t fpu_interrupt_due; // when a requested 8087 interrupt (NMI) can be taken, on the same scale
     uint64_t cycles;  // # of cycles executed so far during a call to emulate()
 
     void decode_instruction( uint8_t * pcode )
@@ -366,8 +367,7 @@ struct i8086
         if ( 0xff == prefix_segment_override )
             return ds; // the default if there is no override
 
-        AddCycles( 2 );
-        return * seg_reg( prefix_segment_override );
+        return * seg_reg( prefix_segment_override ); // the prefix's base cost is table 2-20's 2 clocks
     } //get_seg_value
 
     uint32_t flatten( uint16_t seg, uint16_t offset )
@@ -490,14 +490,15 @@ struct i8086
         assert( _rm <= 7 );
         switch ( _rm )
         {
+            // Intel table 2-20 effective address times. A displacement adds 4.
             case 0: AddCycles( 7 ); return bx + si;
-            case 1: AddCycles( 7 ); return bx + di;
+            case 1: AddCycles( 8 ); return bx + di;
             case 2: AddCycles( 8 ); return bp + si;
-            case 3: AddCycles( 8 ); return bp + di;
-            case 4: AddCycles( 6 ); return si;
-            case 5: AddCycles( 6 ); return di;
-            case 6: AddCycles( 6 ); return bp;
-            case 7: AddCycles( 6 ); return bx;
+            case 3: AddCycles( 7 ); return bp + di;
+            case 4: AddCycles( 5 ); return si;
+            case 5: AddCycles( 5 ); return di;
+            case 6: AddCycles( 5 ); return bp;
+            case 7: AddCycles( 5 ); return bx;
         }
 
         assume_false;
@@ -513,8 +514,7 @@ struct i8086
             return ds;
         }
 
-        AddCycles( 2 );
-        return * seg_reg( prefix_segment_override );
+        return * seg_reg( prefix_segment_override ); // the prefix's base cost is table 2-20's 2 clocks
     } //get_displacement_seg
 
     void * get_rm_ptr_common()
@@ -533,7 +533,7 @@ struct i8086
         if ( 2 == _mod ) // 2-byte unsigned immediate offset from register(s)
         {
             _bc += 2;
-            AddCycles( 5 );
+            AddCycles( 4 );
             uint16_t offset = read_iword( _pcode + 2 );
             _effective_offset = get_displacement() + offset;
             return flat_address( get_displacement_seg(), _effective_offset );
@@ -542,7 +542,7 @@ struct i8086
         if ( 6 == _rm )  // 0 == mod. least frequent. immediate pointer to offset
         {
             _bc += 2;
-            AddCycles( 5 );
+            AddCycles( 6 );
             _effective_offset = read_iword( _pcode + 2 );
             return flat_address( get_seg_value(), _effective_offset );
         }
@@ -712,7 +712,10 @@ struct i8086
         void AddCycles( uint8_t amount ) {}
         void AddMemCycles( uint8_t amount ) {}
     #endif
+    // get_rm_ea() charges only the registers; add a displacement's or a direct address's share of table 2-20.
+    void AddDisplacementCycles() { AddCycles( ( 0 == _mod && 6 == _rm ) ? 6 : _mod ? 4 : 0 ); }
     void execute_8087();
+    void request_fpu_interrupt( uint64_t due );
     void RemoveOpcodeCycles(); // undoes the automatic per-opcode-fetch base cost for _b0; used when a rep prefix
                                 // means that cost was already covered by the prefix byte's own base cost instead
 

@@ -58,6 +58,7 @@ const uint32_t stateTraceInstructions = 1;
 const uint32_t stateEndEmulation = 2;
 const uint32_t stateExitEmulateEarly = 4;
 const uint32_t stateTrapSet = 8;
+const uint32_t stateFpuInterrupt = 16;
 
 void i8086::trace_instructions( bool t ) { if ( t ) g_State.fetch_or( stateTraceInstructions, memory_order_relaxed ); else g_State.fetch_and( ~stateTraceInstructions, memory_order_relaxed ); }
 void i8086::end_emulation() { g_State.fetch_or( stateEndEmulation, memory_order_relaxed ); }
@@ -101,26 +102,27 @@ void i8086::trace_state()
                        render_flags(), pdisassemble, g_Disassembler.BytesConsumed() );
 } //trace_state
 
-// base cycle count per opcode; will be higher for multi-byte instructions, memory references,
-// ea calculations, jumps taken, loops taken, rotate cl-times, and reps
+// Base 8086 cycle count per opcode from Intel's table 2-21 (iAPX 86,88 User's Manual, 1981), for even-addressed
+// word operands. The code adds the rest: memory forms, effective address calculation (table 2-20), jumps and
+// loops taken, shift counts, and repeated string operations. An 8088 would add 4 clocks per word transfer.
 static const uint8_t i8086_cycles[ 256 ] =
 {
-    /*00*/     3,  3,  3,  3,  4,  4, 14, 12,    3,  3,  3,  3,  4,  4, 14, 14,
-    /*10*/     3,  3,  3,  3,  4,  4, 14, 12,    3,  3,  3,  3,  4,  4, 14, 12,
+    /*00*/     3,  3,  3,  3,  4,  4, 10,  8,    3,  3,  3,  3,  4,  4, 10,  8,
+    /*10*/     3,  3,  3,  3,  4,  4, 10,  8,    3,  3,  3,  3,  4,  4, 10,  8,
     /*20*/     3,  3,  3,  3,  4,  4,  2,  4,    3,  3,  3,  3,  4,  4,  2,  4,
     /*30*/     3,  3,  3,  3,  4,  4,  2,  4,    3,  3,  3,  3,  4,  4,  2,  4,
-    /*40*/     3,  3,  3,  3,  3,  3,  3,  3,    3,  3,  3,  3,  3,  3,  3,  3,
-    /*50*/    15, 15, 15, 15, 15, 15, 15, 15,   12, 12, 12, 12, 12, 12, 12, 12,
+    /*40*/     2,  2,  2,  2,  2,  2,  2,  2,    2,  2,  2,  2,  2,  2,  2,  2,
+    /*50*/    11, 11, 11, 11, 11, 11, 11, 11,    8,  8,  8,  8,  8,  8,  8,  8,
     /*60*/     4,  4,  4,  4,  4,  4,  4,  4,    4,  4,  4,  4,  4,  4,  4,  4,
     /*70*/     4,  4,  4,  4,  4,  4,  4,  4,    4,  4,  4,  4,  4,  4,  4,  4,
-    /*80*/     4,  4,  4,  4,  5,  5,  4,  4,    2,  2,  2,  2,  2,  4,  2, 12, // lea as 4, not 2; docs can't be right
-    /*90*/     4,  4,  4,  4,  4,  4,  4,  4,    2,  5, 36,  4, 14, 12,  4,  4,
-    /*a0*/    14, 14, 14, 14, 18, 26, 30, 30,    5,  5, 11, 15, 16, 16, 19, 19,
+    /*80*/     4,  4,  4,  4,  3,  3,  4,  4,    2,  2,  2,  2,  2,  2,  2,  8,
+    /*90*/     3,  3,  3,  3,  3,  3,  3,  3,    2,  5, 28,  3, 10,  8,  4,  4,
+    /*a0*/    10, 10, 10, 10, 18, 18, 22, 22,    4,  4, 11, 11, 12, 12, 15, 15,
     /*b0*/     4,  4,  4,  4,  4,  4,  4,  4,    4,  4,  4,  4,  4,  4,  4,  4,
-    /*c0*/    24, 20, 24, 20, 24, 24, 14, 14,   33, 34, 33, 34, 72, 71,  4, 44,
-    /*d0*/     2,  2,  8,  8, 83, 60,  2, 11,    1,  1,  1,  1,  1,  1,  1,  1,
-    /*e0*/     6,  5,  5,  6, 14, 14, 14, 14,   23, 15, 15, 15, 12, 12, 12, 12,
-    /*f0*/     1,  0,  9,  9,  2,  3,  5,  5,    2,  2,  2,  2,  2,  2,  3,  2,
+    /*c0*/    12,  8, 12,  8, 16, 16, 10, 10,   17, 18, 17, 18, 52, 51,  4, 24,
+    /*d0*/     2,  2,  8,  8, 83, 60,  2, 11,    2,  2,  2,  2,  2,  2,  2,  2,
+    /*e0*/     5,  6,  5,  6, 10, 10, 10, 10,   19, 15, 15, 15,  8,  8,  8,  8,
+    /*f0*/     2,  0,  9,  9,  2,  2,  0,  0,    2,  2,  2,  2,  2,  2,  3,  2,
 };
 
 #ifdef I8086_TRACK_CYCLES
@@ -872,26 +874,30 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
 
     if ( ( 0 == _reg ) || ( I8086_UNDOCUMENTED && ( 1 == _reg ) ) ) // test reg8/mem8, immed8
     {
-        AddMemCycles( 10 );
+        AddCycles( 5 );
+        AddMemCycles( 6 );
         uint8_t lhs = * get_rm_ptr8();
         uint8_t rhs = _pcode[ _bc++ ];
         op_and8( lhs, rhs );
     }
     else if ( 2 == _reg ) // not reg8/mem8 -- no flags updated
     {
-        AddMemCycles( 19 );
+        AddCycles( 3 );
+        AddMemCycles( 13 );
         uint8_t * pval = get_rm_ptr8();
         *pval = ~ ( *pval );
     }
     else if ( 3 == _reg ) // neg reg8/mem8 (subtract from 0)
     {
-        AddMemCycles( 19 );
+        AddCycles( 3 );
+        AddMemCycles( 13 );
         uint8_t * pval = get_rm_ptr8();
         *pval = op_sub8( 0, *pval );
     }
     else if ( 4 == _reg ) // mul. ax = al * r/m8
     {
         AddCycles( 77 ); // assume worst-case
+        AddMemCycles( 6 );
         uint8_t rhs = * get_rm_ptr8();
         ax = (uint16_t) al() * (uint16_t) rhs;
         fCarry = fOverflow = ( 0 != ah() );
@@ -901,6 +907,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
     else if ( 5 == _reg ) // imul. ax = al * r/m8
     {
         AddCycles( 98 ); // assume worst-case
+        AddMemCycles( 6 );
         uint8_t rhs = * get_rm_ptr8();
         uint32_t result = (int16_t) (int8_t) al() * (int16_t) (int8_t) rhs;
         ax = result & 0xffff;
@@ -911,6 +918,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
     else if ( 6 == _reg ) // div m, r8 / src. al = result, ah = remainder
     {
         AddCycles( 90 ); // assume worst-case
+        AddMemCycles( 6 );
         uint8_t rhs = * get_rm_ptr8();
         if ( 0 != rhs )
         {
@@ -931,6 +939,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
     else if ( 7 == _reg ) // idiv r/m8
     {
         AddCycles( 112 ); // assume worst-case
+        AddMemCycles( 6 );
         uint8_t rhs = * get_rm_ptr8();
         if ( 0 != rhs )
         {
@@ -966,7 +975,8 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
 
     if ( ( 0 == _reg ) || ( I8086_UNDOCUMENTED && ( 1 == _reg ) ) ) // test reg16/mem16, immed16
     {
-        AddMemCycles( 10 );
+        AddCycles( 5 );
+        AddMemCycles( 6 );
         uint16_t lhs = read_word( get_rm_ptr16() );
         uint16_t rhs = read_iword( _pcode + _bc );
         _bc += 2;
@@ -974,19 +984,22 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
     }
     else if ( 2 == _reg ) // not reg16/mem16 -- no flags updated
     {
-        AddMemCycles( 19 );
+        AddCycles( 3 );
+        AddMemCycles( 13 );
         uint16_t * pval = get_rm_ptr16();
         write_word( pval, ~ read_word( pval ) );
     }
     else if ( 3 == _reg ) // neg reg16/mem16 (subtract from 0)
     {
-        AddMemCycles( 19 );
+        AddCycles( 3 );
+        AddMemCycles( 13 );
         uint16_t * pval = get_rm_ptr16();
         write_word( pval, op_sub16( 0, read_word( pval ) ) );
     }
     else if ( 4 == _reg ) // mul. dx:ax = ax * src
     {
         AddCycles( 133 ); // assume worst-case
+        AddMemCycles( 6 );
         uint16_t rhs = read_word( get_rm_ptr16() );
         uint32_t result = (uint32_t) ax * (uint32_t) rhs;
         dx = result >> 16;
@@ -997,6 +1010,7 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
     else if ( 5 == _reg ) // imul. dx:ax = ax * src
     {
         AddCycles( 154 ); // assume worst-case
+        AddMemCycles( 6 );
         uint16_t rhs = read_word( get_rm_ptr16() );
         uint32_t result = (int32_t) (int16_t) ax * (int32_t) (int16_t) rhs;
         dx = result >> 16;
@@ -1008,6 +1022,7 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
     else if ( 6 == _reg ) // div dx:ax / src. ax = result, dx = remainder
     {
         AddCycles( 162 ); // assume worst-case
+        AddMemCycles( 6 );
         uint16_t rhs = read_word( get_rm_ptr16() );
         if ( 0 != rhs )
         {
@@ -1029,6 +1044,7 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
     else if ( 7 == _reg ) // idiv dx:ax / src. signed division. ax = result, dx = remainder (same sign as result)
     {
         AddCycles( 184 ); // assume worst-case
+        AddMemCycles( 6 );
         uint16_t rhs = read_word( get_rm_ptr16() );
         if ( 0 != rhs )
         {
@@ -1065,22 +1081,24 @@ not_inlined bool i8086::op_ff()
 {
     if ( 0 == _reg ) // inc mem16
     {
-        AddCycles( 21 );
+        AddCycles( 1 );
+        AddMemCycles( 12 );
         uint16_t * pval = get_rm_ptr16();
         write_word( pval, op_inc16( read_word( pval ) ) );
         _bc++;
     }
     else if ( 1 == _reg ) // dec mem16
     {
-        AddCycles( 21 );
+        AddCycles( 1 );
+        AddMemCycles( 12 );
         uint16_t * pval = get_rm_ptr16();
         write_word( pval, op_dec16( read_word( pval ) ) );
         _bc++;
     }
     else if ( 2 == _reg ) // call reg16/mem16 (intra segment)
     {
-        AddCycles( 18 );
-        AddMemCycles( 9 );
+        AddCycles( 14 );
+        AddMemCycles( 5 );
         uint16_t func = read_word( get_rm_ptr16() );
         uint16_t return_address = ip + _bc + 1;
         push( return_address );
@@ -1089,8 +1107,7 @@ not_inlined bool i8086::op_ff()
     }
     else if ( 3 == _reg ) // call mem16:16 (inter segment)
     {
-        AddCycles( 34 );
-        AddMemCycles( 17 );
+        AddCycles( 35 );
         uint16_t * pdata = get_rm_ptr16();
 
         uint16_t save_cs = cs; // temporary variables required because push() may overwrite data in pdata[]
@@ -1103,15 +1120,14 @@ not_inlined bool i8086::op_ff()
     }
     else if ( 4 == _reg ) // jmp reg16/mem16 (intra segment)
     {
-        AddCycles( 13 );
-        AddMemCycles( 3 );
+        AddCycles( 9 );
+        AddMemCycles( 7 );
         ip = read_word( get_rm_ptr16() );
         return true;
     }
     else if ( 5 == _reg ) // jmp mem16 (inter segment)
     {
-        AddCycles( 16 );
-        AddMemCycles( 9 );
+        AddCycles( 22 );
         uint16_t * pdata = get_rm_ptr16();
         ip = read_word( pdata );
         cs = read_word( pdata + 1 );
@@ -1119,7 +1135,8 @@ not_inlined bool i8086::op_ff()
     }
     else if ( 6 == _reg || ( I8086_UNDOCUMENTED && ( 7 == _reg ) ) ) // push mem16
     {
-        AddCycles( 22 );
+        AddCycles( 9 );
+        AddMemCycles( 5 );
         uint16_t * pval = get_rm_ptr16();
         uint16_t val = read_word( pval );
 
@@ -1161,8 +1178,19 @@ not_inlined bool i8086::handle_state()
         else
         {
             g_State.fetch_and( ~stateTrapSet, memory_order_relaxed );
+            AddCycles( 50 );
             op_interrupt( 1, 0 );
         }
+    }
+
+    // The 8087 INT output is wired to NMI on the PC. An AT's BIOS also passes it to int 2.
+    // Take it at an instruction boundary once the 8087 has detected the exception.
+    if ( ( g_State.load( memory_order_relaxed ) & stateFpuInterrupt ) &&
+         ( 0xff == prefix_segment_override ) && ( 0xff == prefix_repeat_opcode ) && ( cycles >= fpu_interrupt_due ) )
+    {
+        g_State.fetch_and( ~stateFpuInterrupt, memory_order_relaxed );
+        AddCycles( 50 );
+        op_interrupt( 2, 0 );
     }
     return false;
 } //handle_state
@@ -1184,6 +1212,12 @@ uint8_t i8086::trace_opcode_usage()
 } //trace_opcode_usage
 #endif //DEBUG
 
+void i8086::request_fpu_interrupt( uint64_t due )
+{
+    fpu_interrupt_due = due;
+    g_State.fetch_or( stateFpuInterrupt, memory_order_relaxed );
+}
+
 void i8086::execute_8087()
 {
 #ifdef I8086_TRACK_CYCLES
@@ -1200,8 +1234,7 @@ void i8086::execute_8087()
         bool direct = ( 0 == _mod && 6 == _rm );
         seg = direct ? get_seg_value() : get_displacement_seg();
         // get_rm_ea already charges for the base/index registers.
-        if ( direct ) AddCycles( 6 );
-        else if ( _mod ) AddCycles( 4 );
+        AddDisplacementCycles();
     }
     bool busy = false;
 #ifdef I8086_TRACK_CYCLES
@@ -1213,14 +1246,25 @@ void i8086::execute_8087()
     }
     else
     {
-        // Both processors start ESC together. Only the CPU's
-        // share is paid now. Other CPU work can overlap the rest.
+        // Both processors start ESC together. Only the CPU's share is paid
+        // now: 2, or 8 plus a second bus cycle for an odd-addressed dummy read.
+        // Other CPU work can overlap the rest.
         fpu_ready = cycles + clocks;
-        cycles += _mod == 3 ? 2 : 8;
+        cycles += _mod == 3 ? 2 : ( offset & 1 ) ? 12 : 8;
     }
 #endif
     if ( !fpu.execute( *this, _b0, _b1, seg, offset, busy ) )
         unhandled_instruction();
+    if ( fpu.update_interrupt( false ) )
+    {
+        // Invalid, zerodivide and denormal are detected before the operation
+        // runs; overflow, underflow and precision when it completes.
+#ifdef I8086_TRACK_CYCLES
+        request_fpu_interrupt( fpu.exception_after ? fpu_ready : cycles );
+#else
+        request_fpu_interrupt( 0 );
+#endif
+    }
 }
 
 uint64_t i8086::emulate( uint64_t maxcycles )
@@ -1267,12 +1311,9 @@ _prefix_set:
             case 0x30: case 0x31: case 0x32: case 0x33: case 0x38: case 0x39: case 0x3a: case 0x3b:
             {
                 _bc = 2;
-                if ( toreg() )
-                    AddMemCycles( 9 );
-                else
-                    AddCycles( 16 );
-
                 uint8_t math = ( _b0 >> 3 ) & 7;
+                // register 3; reg, mem 9+EA; mem, reg 16+EA, except cmp 9+EA
+                AddMemCycles( ( toreg() || 7 == math ) ? 6 : 13 );
                 if ( isword() )
                 {
                     uint16_t src;
@@ -1397,7 +1438,7 @@ _prefix_set:
                 // mod=11: r/m specifies a register modified by W
 
                 bool directAddress = ( 0 == _mod && 6 == _rm );
-                AddCycles( directAddress ? 13 : 6 );
+                AddMemCycles( 7 == math ? 6 : 13 ); // register 4; mem, imm 17+EA, except cmp 10+EA
                 int imm_offset;
                 if ( 1 == _mod )
                     imm_offset = 3;
@@ -1429,7 +1470,7 @@ _prefix_set:
             case 0x84: // test reg8/mem8, reg8
             {
                 _bc++;
-                AddMemCycles( 8 );
+                AddMemCycles( 6 );
                 uint8_t src;
                 uint8_t * pleft = get_op_args8( src );
                 op_and8( *pleft, src );
@@ -1438,7 +1479,7 @@ _prefix_set:
             case 0x85: // test reg16/mem16, reg16
             {
                 _bc++;
-                AddMemCycles( 8 );
+                AddMemCycles( 6 );
                 uint16_t src;
                 uint16_t * pleft = get_op_args16( src );
                 op_and16( read_word( pleft ), src );
@@ -1446,14 +1487,14 @@ _prefix_set:
             }
             case 0x86: // xchg reg8, reg8/mem8
             {
-                AddMemCycles( 21 );
+                AddMemCycles( 13 );
                 swap( * get_preg8( _reg ), * get_rm_ptr8() );
                 _bc++;
                 break;
             }
             case 0x87: // xchg reg16, reg16/mem16
             {
-                AddMemCycles( 21 );
+                AddMemCycles( 13 );
                 {
                     uint16_t * preg = get_preg16( _reg );
                     uint16_t * prm = get_rm_ptr16();
@@ -1467,7 +1508,7 @@ _prefix_set:
             case 0x88: // mov reg8/mem8, reg8
             {
                 _bc++;
-                AddMemCycles( 11 ); // 10/11/12 possible
+                AddMemCycles( 7 );
                 uint8_t src;
                 uint8_t * pdst = get_op_args8( src );
                 * pdst = src;
@@ -1476,7 +1517,7 @@ _prefix_set:
             case 0x89: // mov reg16/mem16, reg16
             {
                 _bc++;
-                AddMemCycles( 11 ); // 10/11/12 possible
+                AddMemCycles( 7 );
                 uint16_t src;
                 uint16_t * pdst = get_op_args16( src );
                 write_word( pdst, src );
@@ -1485,37 +1526,37 @@ _prefix_set:
             case 0x8a: // mov reg8, r/m8
             {
                 _bc++;
-                AddMemCycles( 11 ); // 10/11/12 possible
+                AddMemCycles( 6 );
                 * get_preg8( _reg ) = * get_rm_ptr8();
                 break;
             }
             case 0x8b: // mov reg16, r/m16
             {
                 _bc++;
-                AddMemCycles( 11 ); // 10/11/12 possible
+                AddMemCycles( 6 );
                 * get_preg16( _reg ) = read_word( get_rm_ptr16() );
                 break;
             }
             case 0x8c: // mov reg16/m16, sreg
             {
                 _bc++;
-                AddMemCycles( 11 ); // 10/11/12 possible
+                AddMemCycles( 7 );
                 _reg &= 3; // the 8086 only checks the lower 2 bits of _reg.
                 write_word( get_rm_ptr16(), * seg_reg( _reg ) ); // 0x8c is even, but it's a word instruction not byte
                 break;
             }
-            case 0x8d: { _bc++; * get_preg16( _reg ) = get_rm_ea(); break; } // lea reg16, mem16
+            case 0x8d: { _bc++; * get_preg16( _reg ) = get_rm_ea(); AddDisplacementCycles(); break; } // lea reg16, mem16
             case 0x8e: // mov sreg, reg16/mem16
             {
                 _bc++;
-                AddMemCycles( 11 ); // 10/11/12 possible
+                AddMemCycles( 6 );
                 _reg &= 3; // the 8086 only checks the lower 2 bits of _reg.
                 * seg_reg( _reg ) = read_word( get_rm_ptr16() );
                 break;
             }
             case 0x8f: // pop reg16/mem16
             {
-                AddMemCycles( 14 );
+                AddMemCycles( 9 );
                 write_word( get_rm_ptr16(), pop() );
                 _bc++;
                 break;
@@ -1536,14 +1577,15 @@ _prefix_set:
                 continue;
             }
             case 0x9b: // WAIT
-#ifdef I8086_TRACK_CYCLES
                 if ( fpu.enabled )
                 {
-                    RemoveOpcodeCycles();
-                    cycles += 3;
+#ifdef I8086_TRACK_CYCLES
                     if ( cycles < fpu_ready ) cycles = fpu_ready;
-                }
 #endif
+                    // With 8087 interrupts disabled, a pending request still interrupts a waiting CPU.
+                    if ( fpu.update_interrupt( true ) )
+                        request_fpu_interrupt( 0 );
+                }
                 break;
             case 0x9c: { materializeFlags(); push( flags ); break; } // pushf
             case 0x9d: { flags = pop(); unmaterializeFlags(); break; } // popf
@@ -1616,10 +1658,10 @@ _prefix_set:
             {
                 if ( 0xff != prefix_repeat_opcode )
                 {
-                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 30/rep
+                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 22/rep
                     while ( 0 != cx )
                     {
-                        AddCycles( 30 );
+                        AddCycles( 22 );
                         op_cmps8();
                         cx--;
                         if ( (  fZero && ( 0xf2 == prefix_repeat_opcode ) ) ||
@@ -1635,10 +1677,10 @@ _prefix_set:
             {
                 if ( 0xff != prefix_repeat_opcode )
                 {
-                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 30/rep
+                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 22/rep
                     while ( 0 != cx )
                     {
-                        AddCycles( 30 );
+                        AddCycles( 22 );
                         op_cmps16();
                         cx--;
                         if ( (  fZero && ( 0xf2 == prefix_repeat_opcode ) ) ||
@@ -1677,10 +1719,10 @@ _prefix_set:
             {
                 if ( 0xff != prefix_repeat_opcode ) // f3 is legal, but f2 is used here in ms-dos link.exe v2.0
                 {
-                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 14/rep
+                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 10/rep
                     while ( 0 != cx )
                     {
-                        AddCycles( 14 );
+                        AddCycles( 10 );
                         op_sto16();
                         cx--;
                     }
@@ -1693,10 +1735,10 @@ _prefix_set:
             {
                 if ( 0xff != prefix_repeat_opcode ) // f3 is odd but supported. f2 here is illegal but used
                 {
-                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 10/rep
+                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 13/rep
                     while ( 0 != cx )
                     {
-                        AddCycles( 10 ); // a guess
+                        AddCycles( 13 );
                         op_lods8();
                         cx--;
                     }
@@ -1709,10 +1751,10 @@ _prefix_set:
             {
                 if ( 0xff != prefix_repeat_opcode ) // f3 is odd but supported. f2 here is illegal but used
                 {
-                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 10/rep
+                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 13/rep
                     while ( 0 != cx )
                     {
-                        AddCycles( 10 ); // a guess
+                        AddCycles( 13 );
                         op_lods16();
                         cx--;
                     }
@@ -1728,7 +1770,7 @@ _prefix_set:
                     RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 15/rep
                     while ( 0 != cx )
                     {
-                        AddCycles( 15 ); // a guess
+                        AddCycles( 15 );
                         op_scas8();
                         cx--;
                         if ( (  fZero && ( 0xf2 == prefix_repeat_opcode ) ) ||
@@ -1744,10 +1786,10 @@ _prefix_set:
             {
                 if ( 0xff != prefix_repeat_opcode )
                 {
-                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 19/rep
+                    RemoveOpcodeCycles(); // undo the flat per-opcode cost; rep's cost is the prefix byte's 9 plus 15/rep
                     while ( 0 != cx )
                     {
-                        AddCycles( 19 ); // a guess
+                        AddCycles( 15 );
                         op_scas16();
                         cx--;
                         if ( (  fZero && ( 0xf2 == prefix_repeat_opcode ) ) ||
@@ -1861,7 +1903,7 @@ _prefix_set:
             {
                 if ( fOverflow )
                 {
-                    AddCycles( 69 );
+                    AddCycles( 49 ); // 53 when taken
                     op_interrupt( 4, 1 ); // overflow
                     continue;
                 }
@@ -1959,10 +2001,14 @@ _prefix_set:
                 _bc++;
                 if ( fpu.enabled )
                     execute_8087();
-                else if ( isword() )
-                    get_rm_ptr16();
                 else
-                    get_rm_ptr8();
+                {
+                    AddMemCycles( 6 ); // register 2; memory 8+EA
+                    if ( isword() )
+                        get_rm_ptr16();
+                    else
+                        get_rm_ptr8();
+                }
                 break;
             }
             case 0xe0: // loopne/loopnz short-label
@@ -2082,5 +2128,6 @@ _prefix_set:
 _all_done:
     // Carry only unfinished work across slices, including single-step mode.
     fpu_ready = fpu_ready > cycles ? fpu_ready - cycles : 0;
+    fpu_interrupt_due = fpu_interrupt_due > cycles ? fpu_interrupt_due - cycles : 0;
     return cycles;
 } //emulate
