@@ -103,6 +103,9 @@ struct i8086
 
     // emulator API
 
+    void enable_8087();
+    bool has_8087() const;
+
     uint64_t emulate( uint64_t maxcycles );             // execute up to about maxcycles
     void exit_emulate_early( void );                    // tell the emulator not to wait for maxcycles to return
     bool external_interrupt( uint8_t interrupt_num );   // invoke this simulated hardware/external interrupt immediately
@@ -567,11 +570,10 @@ struct i8086
         return (uint8_t *) get_rm_ptr_common();
     } //get_rm_ptr8
 
-    uint16_t get_rm_ea() // effective address. used strictly for lea
+    uint16_t get_rm_ea() // offset for LEA or a coprocessor memory operand
     {
-        assert( isword() );
-        assert( 0x8d == _b0 ); // it's lea
-        assert( _mod <= 2 ); // lea specifies that the source operand must be memory, not a register
+        assert( 0x8d == _b0 || ( _b0 >= 0xd8 && _b0 <= 0xdf ) );
+        assert( _mod <= 2 );
 
         if ( 1 == _mod )
         {

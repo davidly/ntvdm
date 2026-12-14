@@ -42,6 +42,34 @@ emulator runs at about the same speed an actual 8088 running at 4.77Mhz.
 Given  the  wide variability online regarding the  performance differences
 between the 8088 and 8086 (5%-50%) this seems quite close. 
 
+### Optional 8087 math coprocessor
+
+Run `ntvdm -87 program.exe` on Windows or `./ntvdm -87 program.exe` on Linux.
+Without `-87`, the BIOS reports no coprocessor and the CPU skips ESC instructions
+as before. With `-87`, both INT 11h and the BIOS equipment word at 0040:0010
+report a coprocessor. Programs that always use software floating point will
+continue to do so.
+
+The emulator supports an eight-register stack, 80-bit extended arithmetic,
+integer, floating-point and packed BCD transfers, comparisons, rounding,
+transcendental functions and real-mode state save/restore. It also accepts
+some later x87 instructions such as FNSTSW AX and FSIN. Operations complete
+synchronously. Use masked exceptions. There is no emulation of coprocessor
+interrupts, bus timing or all original 8087 infinity and rounding quirks.
+
+The DOS instruction handling is in `i8087.hxx`. The arithmetic in `x87.hxx`
+comes from [x64os](https://github.com/davidly/x64os/blob/ced53b4/x87.hxx),
+with the standalone demo omitted, NaN signs preserved and ordinary inline
+functions to keep compiler memory use down.
+
+After building, run `py -3 tests/test_8087.py` on Windows or
+`python3 tests/test_8087.py` on Linux. The small DOS test programs require
+no assembler. With a sibling `dos_compilers` checkout, additional tests build
+programs in temporary directories using Turbo C 2.0 (`-f87`), Intel iC-86,
+Turbo Pascal 7 (`{$N+,E-}` with Double), Intel PL/M-86 and Logitech Modula-2.
+The Intel tests link 8087.LIB. The Logitech 1.1 test copies C87REALS.LNK to
+REALS.LNK in the temporary directory.
+
 ### Applications Tested
 
  * Microsoft Macro Assembler Version 1.10
@@ -147,6 +175,7 @@ C:\> ntvdm -?
 NT Virtual DOS Machine: emulates an 8086 MS-DOS 3.00 runtime environment enough to run COM/EXE apps
 usage: ntvdm [arguments] <DOS executable> [arg1] [arg2]
   notes:
+     -87              enable the 8087 math coprocessor
      -b               load/run program as the boot sector at 07c0:0000
      -c               tty mode. don't automatically make text area 80x25.
      -C               make text area 80x25 (not tty mode). also -C:43 -C:50
@@ -255,6 +284,7 @@ $ ntvdm -?
 Usage: ntvdm [OPTION]... PROGRAM [ARGUMENT]...
 Emulates an 8086 and MS-DOS 3.00 runtime environment.
 
+  -87              enable the 8087 math coprocessor
   -b               load/run program as the boot sector at 07c0:0000
   -c               tty mode. don't automatically make text area 80x25.
   -C               make text area 80x25 (not tty mode). also -C:43 -C:50

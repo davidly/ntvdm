@@ -672,6 +672,7 @@ static void usage( char const * perr )
     printf( "Usage: %s [OPTION]... PROGRAM [ARGUMENT]...\n", g_thisApp );
     printf( "Emulates an 8086 and MS-DOS 3.30 runtime environment.\n" );
     printf( "\n" );
+    printf( "  -87              enable the 8087 math coprocessor\n" );
     printf( "  -b               load/run program as the boot sector at 07c0:0000\n" );
     printf( "  -c               tty mode. don't automatically make text area 80x25.\n" );
     printf( "  -C               make text area 80x25 (not tty mode). also -C:43 -C:50\n" );
@@ -8353,7 +8354,7 @@ void i8086_invoke_syscall( uint8_t interrupt_num )
     else if ( 0x11 == interrupt_num )
     {
         // bios equipment determination
-        cpu.set_ax( 0x002c );  // 80x25 color and >=64k installed
+        cpu.set_ax( cpu.has_8087() ? 0x002e : 0x002c );  // 80x25 color and >=64k installed
         return;
     }
     else if ( 0x12 == interrupt_num )
@@ -9550,7 +9551,9 @@ int main( int argc, char * argv[] )
             {
                 char ca = (char) tolower( parg[1] );
 
-                if ( 'b' == ca )
+                if ( 0 == strcmp( parg + 1, "87" ) )
+                    cpu.enable_8087();
+                else if ( 'b' == ca )
                     bootSectorLoad = true;
                 else if ( 's' == ca )
                 {
@@ -9764,7 +9767,7 @@ int main( int argc, char * argv[] )
         // global bios memory
 
         uint8_t * pbiosdata = cpu.flat_address8( 0x40, 0 );
-        cpu.setmword( 0x40, 0x10, 0x21 );           // equipment list. diskette installed and initial video mode 0x20
+        cpu.setmword( 0x40, 0x10, cpu.has_8087() ? 0x23 : 0x21 );           // equipment list. diskette installed and initial video mode 0x20
         cpu.setmword( 0x40, 0x13, 640 );            // contiguous 1k blocks (640 * 1024)
         cpu.setmword( 0x40, 0x1a, 0x1e );           // keyboard buffer head
         cpu.setmword( 0x40, 0x1c, 0x1e );           // keyboard buffer tail

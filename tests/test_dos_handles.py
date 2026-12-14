@@ -11,6 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 EMULATOR = Path(os.environ.get('NTVDM', str(ROOT / ('ntvdm.exe' if os.name == 'nt' else 'ntvdm')))).resolve()
+HOST_OPTIONS = [] if os.name == 'nt' else ['-u']
 
 
 class Guest:
@@ -90,7 +91,7 @@ class DosHandleTests(unittest.TestCase):
 
     def run_guest(self, guest, name='TEST.COM'):
         (self.folder / name).write_bytes(guest.binary())
-        r = subprocess.run([str(EMULATOR), '-u', '-r:.', '-c', name], cwd=str(self.folder),
+        r = subprocess.run([str(EMULATOR), *HOST_OPTIONS, '-r:.', '-c', name], cwd=str(self.folder),
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            universal_newlines=True, timeout=20)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -404,7 +405,7 @@ class DosHandleTests(unittest.TestCase):
                 (binary / ('SIEVE.' + ext)).unlink()
             except FileNotFoundError:
                 pass
-        r = subprocess.run([str(EMULATOR), '-u', '-r:..', '-c', '-d',
+        r = subprocess.run([str(EMULATOR), *HOST_OPTIONS, '-r:..', '-c', '-d',
                             'CBL.EXE', 'SIEVE,SIEVE,SIEVE,SIEVE'], cwd=str(binary),
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True, timeout=30)

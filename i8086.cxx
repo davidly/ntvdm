@@ -27,10 +27,15 @@
 using namespace std;
 
 #include "i8086.hxx"
+#include "i8087.hxx"
 
 uint8_t memory[ 0x10fff0 ];  // though only 0..fffff is addressable on the 8086
 
 i8086 cpu;
+static i8087 fpu;
+
+void i8086::enable_8087() { fpu.init(); fpu.enabled = true; }
+bool i8086::has_8087() const { return fpu.enabled; }
 static CDisassemble8086 g_Disassembler;
 
 #if defined( __mc68000__ ) || defined( sparc )
@@ -1491,7 +1496,7 @@ _prefix_set:
                 cs = b34();
                 continue;
             }
-            case 0x9b: break; // wait for pending floating point exceptions
+            case 0x9b: break; // WAIT: coprocessor operations complete synchronously
             case 0x9c: { materializeFlags(); push( flags ); break; } // pushf
             case 0x9d: { flags = pop(); unmaterializeFlags(); break; } // popf
             case 0x9e: { op_sahf(); break; } // sahf -- stores a subset of flags from ah
@@ -1904,7 +1909,18 @@ _prefix_set:
             case 0xd8: case 0xd9: case 0xda: case 0xdb: case 0xdc: case 0xdd: case 0xde: case 0xdf:  // esc (8087 instructions)
             {
                 _bc++;
-                if ( isword() )
+                if ( fpu.enabled )
+                {
+                    uint16_t seg = 0, offset = 0;
+                    if ( _mod != 3 )
+                    {
+                        offset = get_rm_ea();
+                        seg = ( 0 == _mod && 6 == _rm ) ? get_seg_value() : get_displacement_seg();
+                    }
+                    if ( !fpu.execute( *this, _b0, _b1, seg, offset ) )
+                        unhandled_instruction();
+                }
+                else if ( isword() )
                     get_rm_ptr16();
                 else
                     get_rm_ptr8();

@@ -12,11 +12,12 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 EMULATOR = Path(os.environ.get('NTVDM', str(ROOT / ('ntvdm.exe' if os.name == 'nt' else 'ntvdm')))).resolve()
+HOST_OPTIONS = [] if os.name == 'nt' else ['-u']
 
 
 class TimerRegisterTests(unittest.TestCase):
     def run_guest(self, folder, program, flags=()):
-        return subprocess.run([str(EMULATOR), '-u', '-r:.', '-c'] + list(flags) + [program],
+        return subprocess.run([str(EMULATOR), *HOST_OPTIONS, '-r:.', '-c'] + list(flags) + [program],
                               cwd=str(folder), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, timeout=15)
