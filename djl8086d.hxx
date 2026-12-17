@@ -67,14 +67,20 @@ class CDisassemble8086
         const char * getrm( uint8_t rm_to_use )
         {
             //tracer.TraceQuiet( "{rm_to_use %#x, isword %d, mod %#x}", rm_to_use, _isword, _mod );
-            static char acOut[80];
-
             if ( 3 == _mod )
                 return reg_strings[ rm_to_use | ( _isword ? 8 : 0 ) ];
-        
+
+            return getmem( rm_to_use, _isword ? "word ptr" : "byte ptr" );
+        } //getrm
+
+        // memory operand (mod != 3) with an explicit size prefix. adds displacement bytes to _bc
+
+        const char * getmem( uint8_t rm_to_use, const char * ptrsize )
+        {
+            static char acOut[80];
             rm_to_use &= 0x7; // mask away the higher bit that may be set for register lookups
 
-            _da( "%s ", _isword ? "word ptr" : "byte ptr" );
+            _da( "%s ", ptrsize );
         
             if ( 0 == _mod )
             {
@@ -99,7 +105,162 @@ class CDisassemble8086
             }
         
             return acOut;
-        } //getrm
+        } //getmem
+
+        // 8087 instructions: opcodes d8..df. the instruction is chosen by the low 3 bits of the
+        // opcode plus the reg field of the modrm byte. mod 3 forms operate on the register stack.
+        // the no-wait forms (fnstcw etc.) are shown because a preceding wait (9b) is disassembled separately.
+        // 80287/80387 instructions that ntvdm emulates are decoded too.
+
+        const char * x87()
+        {
+            static char acOut[ 80 ];
+            uint8_t esc = _b0 & 0x7;
+            _bc = 2;
+
+            if ( 3 != _mod )
+            {
+                // memory forms: mnemonic and operand size, indexed by [esc][reg]
+
+                static const char * mem_ops[ 8 ][ 8 ] =
+                {
+                    { "fadd",  "fmul",  "fcom",  "fcomp",  "fsub",   "fsubr",  "fdiv",    "fdivr"   }, // d8 real4
+                    { "fld",   0,       "fst",   "fstp",   "fldenv", "fldcw",  "fnstenv", "fnstcw"  }, // d9
+                    { "fiadd", "fimul", "ficom", "ficomp", "fisub",  "fisubr", "fidiv",   "fidivr"  }, // da int32
+                    { "fild",  0,       "fist",  "fistp",  0,        "fld",    0,         "fstp"    }, // db
+                    { "fadd",  "fmul",  "fcom",  "fcomp",  "fsub",   "fsubr",  "fdiv",    "fdivr"   }, // dc real8
+                    { "fld",   0,       "fst",   "fstp",   "frstor", 0,        "fnsave",  "fnstsw"  }, // dd
+                    { "fiadd", "fimul", "ficom", "ficomp", "fisub",  "fisubr", "fidiv",   "fidivr"  }, // de int16
+                    { "fild",  0,       "fist",  "fistp",  "fbld",   "fild",   "fbstp",   "fistp"   }, // df
+                };
+
+                static const char * mem_sizes[ 8 ][ 8 ] =
+                {
+                    { "dword ptr", "dword ptr", "dword ptr", "dword ptr", "dword ptr", "dword ptr", "dword ptr", "dword ptr" },
+                    { "dword ptr", 0,           "dword ptr", "dword ptr", "",          "word ptr",  "",          "word ptr"  },
+                    { "dword ptr", "dword ptr", "dword ptr", "dword ptr", "dword ptr", "dword ptr", "dword ptr", "dword ptr" },
+                    { "dword ptr", 0,           "dword ptr", "dword ptr", 0,           "tbyte ptr", 0,           "tbyte ptr" },
+                    { "qword ptr", "qword ptr", "qword ptr", "qword ptr", "qword ptr", "qword ptr", "qword ptr", "qword ptr" },
+                    { "qword ptr", 0,           "qword ptr", "qword ptr", "",          0,           "",          "word ptr"  },
+                    { "word ptr",  "word ptr",  "word ptr",  "word ptr",  "word ptr",  "word ptr",  "word ptr",  "word ptr"  },
+                    { "word ptr",  0,           "word ptr",  "word ptr",  "tbyte ptr", "qword ptr", "tbyte ptr", "qword ptr" },
+                };
+
+                const char * op = mem_ops[ esc ][ _reg ];
+                const char * mem = getmem( _rm, op ? mem_sizes[ esc ][ _reg ] : "" );
+
+                if ( op )
+                {
+                    // environment and state operands have no conventional size keyword
+                    if ( ' ' == mem[ 0 ] )
+                        mem++;
+                    _da( "%-6s %s", op, mem );
+                }
+                else
+                    _da( "esc    %02xh, %s", ( esc << 3 ) | _reg, mem + 1 );
+
+                return acOut;
+            }
+
+            // register forms. i is the st(i) index
+
+            uint8_t i = _rm;
+            uint8_t modrm = _b1;
+
+            static const char * arith[ 8 ] = { "fadd", "fmul", "fcom", "fcomp", "fsub", "fsubr", "fdiv", "fdivr" };
+
+            switch ( esc )
+            {
+                case 0: // d8: st = st op st(i)
+                {
+                    if ( 2 == _reg || 3 == _reg )
+                        _da( "%-6s st(%d)", arith[ _reg ], i );
+                    else
+                        _da( "%-6s st, st(%d)", arith[ _reg ], i );
+                    return acOut;
+                }
+                case 1: // d9
+                {
+                    if ( 0 == _reg ) { _da( "fld    st(%d)", i ); return acOut; }
+                    if ( 1 == _reg ) { _da( "fxch   st(%d)", i ); return acOut; }
+                    if ( 3 == _reg ) { _da( "fstp   st(%d)", i ); return acOut; } // undocumented alias of dd d8+i
+                    if ( 0xd0 == modrm ) { _da( "fnop" ); return acOut; }
+
+                    static const char * specials[ 32 ] =
+                    {
+                        "fchs",  "fabs",   "",       "",        "ftst",    "fxam",   "",        "",       // e0
+                        "fld1",  "fldl2t", "fldl2e", "fldpi",   "fldlg2",  "fldln2", "fldz",    "",       // e8
+                        "f2xm1", "fyl2x",  "fptan",  "fpatan",  "fxtract", "fprem1", "fdecstp", "fincstp",// f0
+                        "fprem", "fyl2xp1","fsqrt",  "fsincos", "frndint", "fscale", "fsin",    "fcos",   // f8
+                    };
+
+                    if ( modrm >= 0xe0 && specials[ modrm - 0xe0 ][ 0 ] )
+                    {
+                        _da( "%s", specials[ modrm - 0xe0 ] );
+                        return acOut;
+                    }
+                    break;
+                }
+                case 2: // da
+                {
+                    if ( 0xe9 == modrm ) { _da( "fucompp" ); return acOut; }
+                    break;
+                }
+                case 3: // db
+                {
+                    static const char * control[ 5 ] = { "fneni", "fndisi", "fnclex", "fninit", "fnsetpm" };
+                    if ( modrm >= 0xe0 && modrm <= 0xe4 )
+                    {
+                        _da( "%s", control[ modrm - 0xe0 ] );
+                        return acOut;
+                    }
+                    break;
+                }
+                case 4: // dc: st(i) = st(i) op st. note sub/subr and div/divr are swapped relative to d8
+                {
+                    static const char * arith_dc[ 8 ] = { "fadd", "fmul", "fcom", "fcomp", "fsubr", "fsub", "fdivr", "fdiv" };
+                    if ( 2 == _reg || 3 == _reg )
+                        _da( "%-6s st(%d)", arith_dc[ _reg ], i ); // undocumented aliases of d8 forms
+                    else
+                        _da( "%-6s st(%d), st", arith_dc[ _reg ], i );
+                    return acOut;
+                }
+                case 5: // dd
+                {
+                    static const char * ops_dd[ 8 ] = { "ffree", "fxch", "fst", "fstp", "fucom", "fucomp", 0, 0 };
+                    if ( ops_dd[ _reg ] )
+                    {
+                        _da( "%-6s st(%d)", ops_dd[ _reg ], i );
+                        return acOut;
+                    }
+                    break;
+                }
+                case 6: // de: st(i) = st(i) op st, then pop
+                {
+                    if ( 0xd9 == modrm ) { _da( "fcompp" ); return acOut; }
+                    static const char * arith_de[ 8 ] = { "faddp", "fmulp", "fcomp", "fcomp", "fsubrp", "fsubp", "fdivrp", "fdivp" };
+                    if ( 2 == _reg || 3 == _reg )
+                        _da( "%-6s st(%d)", arith_de[ _reg ], i ); // undocumented aliases
+                    else
+                        _da( "%-6s st(%d), st", arith_de[ _reg ], i );
+                    return acOut;
+                }
+                case 7: // df
+                {
+                    if ( 0xe0 == modrm ) { _da( "fnstsw ax" ); return acOut; }
+                    static const char * ops_df[ 4 ] = { "ffreep", "fxch", "fstp", "fstp" }; // undocumented
+                    if ( _reg < 4 )
+                    {
+                        _da( "%-6s st(%d)", ops_df[ _reg ], i );
+                        return acOut;
+                    }
+                    break;
+                }
+            }
+
+            _da( "esc    %02xh, %02xh", ( esc << 3 ) | _reg, modrm ); // reserved / not an 8087 instruction
+            return acOut;
+        } //x87
 
         const char * getrmAsWord()
         {
@@ -396,11 +557,8 @@ class CDisassemble8086
                     }
                     else if ( _b0 >= 0x91 && _b0 <= 0x97 )
                         _da( "xchg   ax, %s", reg_strings[ 8 + ( _b0 & 0x7 ) ] );
-                    else if ( _b0 >= 0xd8 && _b0 <= 0xdf ) // esc
-                    {
-                        _bc++;
-                        _da( "esc    %s", getrm( _rm ) );
-                    }
+                    else if ( _b0 >= 0xd8 && _b0 <= 0xdf ) // esc: 8087 instructions
+                        _da( "%s", x87() );
                     else
                     {
                         uint8_t top6 = _b0 & 0xfc;
