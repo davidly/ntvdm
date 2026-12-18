@@ -48,3 +48,9 @@ test86/outu_clangbin*.txt
 *.dSYM/
 *.log
 kslog.txt
+
+# test87 generator helpers (built from gen87.c and mpfr87.c)
+/test87/gen87
+/test87/mpfr87
+# temporary build folders from tests/smoke.py
+/.smoke_*/

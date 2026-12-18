@@ -125,6 +125,17 @@ Turbo Pascal 7 (`{$N+,E-}` with Double), Intel PL/M-86 and Logitech Modula-2.
 The Intel tests link 8087.LIB. The Logitech 1.1 test copies C87REALS.LNK to
 REALS.LNK in the temporary directory.
 
+`python3 test87/run87.py` runs about 34,000 single-instruction x87 vectors
+with initial and expected coprocessor state. See [test87/README.md](test87/README.md).
+
+### Smoke test
+
+After building, `python3 tests/smoke.py` checks the main areas in a few
+seconds: prebuilt sample programs, building with Turbo C 2, MSC 5, Turbo
+Pascal 7 and TASM, the 8087 tests and a sample of the x87 vectors, DOS file
+handles and timers, test86's edge cases (when `test86/test86` is built) and
+the disassembler. `--update` rewrites its baselines in `tests/smoke_baseline`.
+
 ### Applications Tested
 
  * Microsoft Macro Assembler Version 1.10

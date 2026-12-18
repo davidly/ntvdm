@@ -1,0 +1,763 @@
+# test87 vectors that ntvdm is known to fail: <file>:<index> <instruction>  # first difference
+# run87.py reports these separately and doesn't fail on them. Regenerate with
+#   python3 test87/run87.py --update-known
+arith_mem:244 fadd dword ptr [bx]  # sw want 0000 got 0002
+arith_mem:245 fadd dword ptr [bx]  # sw want 2000 got 2002
+arith_mem:251 fadd dword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000000
+arith_mem:260 fadd dword ptr [bx]  # sw want 2001 got 2003
+arith_mem:261 fadd dword ptr [bx]  # sw want 0801 got 0803
+arith_mem:267 fadd dword ptr [bx]  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_mem:268 fadd dword ptr [bx]  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_mem:324 fadd dword ptr [bx]  # sw want 1001 got 1003
+arith_mem:325 fadd dword ptr [bx]  # sw want 2801 got 2803
+arith_mem:331 fadd dword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_mem:332 fadd dword ptr [bx]  # st0 want ffffc000000000000000 got ffffc000000000000001
+arith_mem:333 fadd dword ptr [bx]  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_mem:621 fmul dword ptr [bx]  # sw want 3000 got 3002
+arith_mem:622 fmul dword ptr [bx]  # sw want 0800 got 0802
+arith_mem:628 fmul dword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000000
+arith_mem:637 fmul dword ptr [bx]  # sw want 1801 got 1803
+arith_mem:638 fmul dword ptr [bx]  # sw want 2801 got 2803
+arith_mem:644 fmul dword ptr [bx]  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_mem:645 fmul dword ptr [bx]  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_mem:701 fmul dword ptr [bx]  # sw want 2801 got 2803
+arith_mem:702 fmul dword ptr [bx]  # sw want 2001 got 2003
+arith_mem:708 fmul dword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_mem:709 fmul dword ptr [bx]  # st0 want ffffc000000000000000 got ffffc000000000000001
+arith_mem:710 fmul dword ptr [bx]  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_mem:973 fcom dword ptr [bx]  # sw want 7501 got 7503
+arith_mem:974 fcom dword ptr [bx]  # sw want 7501 got 7503
+arith_mem:975 fcom dword ptr [bx]  # sw want 7501 got 7503
+arith_mem:998 fcom dword ptr [bx]  # sw want 6501 got 6503
+arith_mem:999 fcom dword ptr [bx]  # sw want 6d01 got 6d03
+arith_mem:1014 fcom dword ptr [bx]  # sw want 6501 got 6503
+arith_mem:1015 fcom dword ptr [bx]  # sw want 6d01 got 6d03
+arith_mem:1078 fcom dword ptr [bx]  # sw want 5d01 got 5d03
+arith_mem:1079 fcom dword ptr [bx]  # sw want 6d01 got 6d03
+arith_mem:1350 fcomp dword ptr [bx]  # sw want 6501 got 6503
+arith_mem:1351 fcomp dword ptr [bx]  # sw want 7d01 got 7d03
+arith_mem:1352 fcomp dword ptr [bx]  # sw want 4501 got 4503
+arith_mem:1375 fcomp dword ptr [bx]  # sw want 7501 got 7503
+arith_mem:1376 fcomp dword ptr [bx]  # sw want 4d01 got 4d03
+arith_mem:1391 fcomp dword ptr [bx]  # sw want 7501 got 7503
+arith_mem:1392 fcomp dword ptr [bx]  # sw want 5d01 got 5d03
+arith_mem:1455 fcomp dword ptr [bx]  # sw want 6501 got 6503
+arith_mem:1456 fcomp dword ptr [bx]  # sw want 7501 got 7503
+arith_mem:1752 fsub dword ptr [bx]  # sw want 0800 got 0802
+arith_mem:1753 fsub dword ptr [bx]  # sw want 2800 got 2802
+arith_mem:1759 fsub dword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000000
+arith_mem:1768 fsub dword ptr [bx]  # sw want 1801 got 1803
+arith_mem:1769 fsub dword ptr [bx]  # sw want 1801 got 1803
+arith_mem:1775 fsub dword ptr [bx]  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_mem:1776 fsub dword ptr [bx]  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_mem:1832 fsub dword ptr [bx]  # sw want 1001 got 1003
+arith_mem:1833 fsub dword ptr [bx]  # sw want 3801 got 3803
+arith_mem:1839 fsub dword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_mem:1840 fsub dword ptr [bx]  # st0 want ffffc000000000000000 got ffffc000000000000001
+arith_mem:1841 fsub dword ptr [bx]  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_mem:2129 fsubr dword ptr [bx]  # sw want 3800 got 3802
+arith_mem:2130 fsubr dword ptr [bx]  # sw want 1800 got 1802
+arith_mem:2138 fsubr dword ptr [bx]  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_mem:2145 fsubr dword ptr [bx]  # sw want 1001 got 1003
+arith_mem:2146 fsubr dword ptr [bx]  # sw want 2801 got 2803
+arith_mem:2209 fsubr dword ptr [bx]  # sw want 0001 got 0003
+arith_mem:2210 fsubr dword ptr [bx]  # sw want 0001 got 0003
+arith_mem:2506 fdiv dword ptr [bx]  # sw want 1800 got 1802
+arith_mem:2507 fdiv dword ptr [bx]  # sw want 2800 got 2802
+arith_mem:2513 fdiv dword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000000
+arith_mem:2522 fdiv dword ptr [bx]  # sw want 0001 got 0003
+arith_mem:2523 fdiv dword ptr [bx]  # sw want 0801 got 0803
+arith_mem:2529 fdiv dword ptr [bx]  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_mem:2530 fdiv dword ptr [bx]  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_mem:2586 fdiv dword ptr [bx]  # sw want 0801 got 0803
+arith_mem:2587 fdiv dword ptr [bx]  # sw want 3001 got 3003
+arith_mem:2593 fdiv dword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_mem:2594 fdiv dword ptr [bx]  # st0 want ffffc000000000000000 got ffffc000000000000001
+arith_mem:2595 fdiv dword ptr [bx]  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_mem:2802 fdivr dword ptr [bx]  # sw want 2820 got 2a20
+arith_mem:2849 fdivr dword ptr [bx]  # tw want c3ff got c7ff; st0 want fffe8000000000000000 got 80000000000000000000
+arith_mem:2850 fdivr dword ptr [bx]  # st0 want 7ffec000000000000000 got 7ffd8000000000000000
+arith_mem:2851 fdivr dword ptr [bx]  # tw want f0ff got f1ff; st0 want ff698000000000000000 got 80000000000000000000
+arith_mem:2852 fdivr dword ptr [bx]  # tw want fc3f got fc7f; st0 want 7f7f8000000000000000 got 00000000000000000000
+arith_mem:2853 fdivr dword ptr [bx]  # tw want 0fff got 1fff; st0 want ff808000000000000000 got 80000000000000000000
+arith_mem:2861 fdivr dword ptr [bx]  # sw want 022a got 0002; tw want fff2 got fff0; st0 want ffff8000000000000000 got fffe921fb60000000000
+arith_mem:2862 fdivr dword ptr [bx]  # st0 want fffacccccd0000000000 got fff999999a0000000000
+arith_mem:2883 fdivr dword ptr [bx]  # sw want 1800 got 1802
+arith_mem:2884 fdivr dword ptr [bx]  # sw want 3000 got 3002
+arith_mem:2892 fdivr dword ptr [bx]  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_mem:2899 fdivr dword ptr [bx]  # sw want 0801 got 0803
+arith_mem:2900 fdivr dword ptr [bx]  # sw want 1801 got 1803
+arith_mem:2963 fdivr dword ptr [bx]  # sw want 0801 got 0803
+arith_mem:2964 fdivr dword ptr [bx]  # sw want 2001 got 2003
+arith_mem:3230 fadd qword ptr [bx]  # sw want 1000 got 1002
+arith_mem:3231 fadd qword ptr [bx]  # sw want 1800 got 1802
+arith_mem:3236 fadd qword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000000
+arith_mem:3244 fadd qword ptr [bx]  # sw want 2801 got 2803
+arith_mem:3245 fadd qword ptr [bx]  # sw want 0801 got 0803
+arith_mem:3250 fadd qword ptr [bx]  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_mem:3300 fadd qword ptr [bx]  # sw want 1001 got 1003
+arith_mem:3301 fadd qword ptr [bx]  # sw want 2801 got 2803
+arith_mem:3306 fadd qword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_mem:3307 fadd qword ptr [bx]  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_mem:3565 fmul qword ptr [bx]  # sw want 2800 got 2802
+arith_mem:3566 fmul qword ptr [bx]  # sw want 2800 got 2802
+arith_mem:3571 fmul qword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000000
+arith_mem:3579 fmul qword ptr [bx]  # sw want 0801 got 0803
+arith_mem:3580 fmul qword ptr [bx]  # sw want 1001 got 1003
+arith_mem:3585 fmul qword ptr [bx]  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_mem:3635 fmul qword ptr [bx]  # sw want 0001 got 0003
+arith_mem:3636 fmul qword ptr [bx]  # sw want 2801 got 2803
+arith_mem:3641 fmul qword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_mem:3642 fmul qword ptr [bx]  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_mem:3878 fcom qword ptr [bx]  # sw want 6501 got 6503
+arith_mem:3879 fcom qword ptr [bx]  # sw want 7d01 got 7d03
+arith_mem:3900 fcom qword ptr [bx]  # sw want 5501 got 5503
+arith_mem:3901 fcom qword ptr [bx]  # sw want 7501 got 7503
+arith_mem:3914 fcom qword ptr [bx]  # sw want 7d01 got 7d03
+arith_mem:3915 fcom qword ptr [bx]  # sw want 7d01 got 7d03
+arith_mem:3970 fcom qword ptr [bx]  # sw want 4501 got 4503
+arith_mem:3971 fcom qword ptr [bx]  # sw want 6d01 got 6d03
+arith_mem:4213 fcomp qword ptr [bx]  # sw want 5501 got 5503
+arith_mem:4214 fcomp qword ptr [bx]  # sw want 7d01 got 7d03
+arith_mem:4235 fcomp qword ptr [bx]  # sw want 5501 got 5503
+arith_mem:4236 fcomp qword ptr [bx]  # sw want 5501 got 5503
+arith_mem:4249 fcomp qword ptr [bx]  # sw want 6d01 got 6d03
+arith_mem:4250 fcomp qword ptr [bx]  # sw want 6501 got 6503
+arith_mem:4305 fcomp qword ptr [bx]  # sw want 7d01 got 7d03
+arith_mem:4306 fcomp qword ptr [bx]  # sw want 5d01 got 5d03
+arith_mem:4570 fsub qword ptr [bx]  # sw want 0000 got 0002
+arith_mem:4571 fsub qword ptr [bx]  # sw want 0800 got 0802
+arith_mem:4576 fsub qword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000000
+arith_mem:4584 fsub qword ptr [bx]  # sw want 2801 got 2803
+arith_mem:4585 fsub qword ptr [bx]  # sw want 2801 got 2803
+arith_mem:4590 fsub qword ptr [bx]  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_mem:4640 fsub qword ptr [bx]  # sw want 1801 got 1803
+arith_mem:4641 fsub qword ptr [bx]  # sw want 2801 got 2803
+arith_mem:4646 fsub qword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_mem:4647 fsub qword ptr [bx]  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_mem:4905 fsubr qword ptr [bx]  # sw want 0800 got 0802
+arith_mem:4906 fsubr qword ptr [bx]  # sw want 0000 got 0002
+arith_mem:4912 fsubr qword ptr [bx]  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_mem:4919 fsubr qword ptr [bx]  # sw want 2801 got 2803
+arith_mem:4920 fsubr qword ptr [bx]  # sw want 0001 got 0003
+arith_mem:4975 fsubr qword ptr [bx]  # sw want 0801 got 0803
+arith_mem:4976 fsubr qword ptr [bx]  # sw want 3801 got 3803
+arith_mem:5240 fdiv qword ptr [bx]  # sw want 1000 got 1002
+arith_mem:5241 fdiv qword ptr [bx]  # sw want 3800 got 3802
+arith_mem:5246 fdiv qword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000000
+arith_mem:5254 fdiv qword ptr [bx]  # sw want 0801 got 0803
+arith_mem:5255 fdiv qword ptr [bx]  # sw want 2801 got 2803
+arith_mem:5260 fdiv qword ptr [bx]  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_mem:5310 fdiv qword ptr [bx]  # sw want 2801 got 2803
+arith_mem:5311 fdiv qword ptr [bx]  # sw want 3001 got 3003
+arith_mem:5316 fdiv qword ptr [bx]  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_mem:5317 fdiv qword ptr [bx]  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_mem:5504 fdivr qword ptr [bx]  # sw want 1820 got 1a20
+arith_mem:5545 fdivr qword ptr [bx]  # tw want fff0 got fff1; st0 want fffe8000000000000000 got 80000000000000000000
+arith_mem:5546 fdivr qword ptr [bx]  # st0 want 7ffec000000000000000 got 7ffd8000000000000000
+arith_mem:5547 fdivr qword ptr [bx]  # tw want fff0 got fff1; st0 want fbcc8000000000000000 got 80000000000000000000
+arith_mem:5548 fdivr qword ptr [bx]  # tw want c3ff got c7ff; st0 want 7bff8000000000000000 got 00000000000000000000
+arith_mem:5549 fdivr qword ptr [bx]  # tw want fc3f got fc7f; st0 want fc008000000000000000 got 80000000000000000000
+arith_mem:5555 fdivr qword ptr [bx]  # sw want 1a2a got 1802; tw want fcbf got fc3f; st0 want ffff8000000000000000 got fffe921fb54442d18000
+arith_mem:5556 fdivr qword ptr [bx]  # st0 want fffaccccccccccccd000 got fff9999999999999a000
+arith_mem:5575 fdivr qword ptr [bx]  # sw want 1800 got 1802
+arith_mem:5576 fdivr qword ptr [bx]  # sw want 3800 got 3802
+arith_mem:5582 fdivr qword ptr [bx]  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_mem:5589 fdivr qword ptr [bx]  # sw want 1801 got 1803
+arith_mem:5590 fdivr qword ptr [bx]  # sw want 2001 got 2003
+arith_mem:5645 fdivr qword ptr [bx]  # sw want 0801 got 0803
+arith_mem:5646 fdivr qword ptr [bx]  # sw want 3001 got 3003
+arith_mem:7104 fidivr dword ptr [bx]  # tw want 0fff got 1fff; st0 want fffe8000000000000000 got 80000000000000000000
+arith_mem:7105 fidivr dword ptr [bx]  # tw want ff0f got ff1f; st0 want 7ffe8000000000000000 got 00000000000000000000
+arith_mem:7107 fidivr dword ptr [bx]  # sw want 322a got 3002; tw want 2fff got 1fff; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_mem:8608 fidivr word ptr [bx]  # tw want fc3f got fc7f; st0 want fffe8000000000000000 got 80000000000000000000
+arith_mem:8609 fidivr word ptr [bx]  # tw want fff0 got fff1; st0 want 7ffe8000000000000000 got 00000000000000000000
+arith_mem:8611 fidivr word ptr [bx]  # sw want 322a got 3002; tw want 2fff got 1fff; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:1016 fadd st, st(1)  # st0 want 7fffc000000000001234 got 7fffc000000000000000
+arith_reg:1049 fadd st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000000
+arith_reg:1115 fadd st, st(1)  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_reg:1116 fadd st, st(1)  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_reg:1117 fadd st, st(1)  # st0 want 7fffc000000000001234 got 7fffe000000000000000
+arith_reg:1149 fadd st, st(1)  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_reg:1150 fadd st, st(1)  # st0 want ffffc000000000000000 got ffffc000000000000001
+arith_reg:1151 fadd st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000001
+arith_reg:1152 fadd st, st(1)  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_reg:2470 fmul st, st(1)  # st0 want 7fffc000000000001234 got 7fffc000000000000000
+arith_reg:2503 fmul st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000000
+arith_reg:2569 fmul st, st(1)  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_reg:2570 fmul st, st(1)  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_reg:2571 fmul st, st(1)  # st0 want 7fffc000000000001234 got 7fffe000000000000000
+arith_reg:2603 fmul st, st(1)  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_reg:2604 fmul st, st(1)  # st0 want ffffc000000000000000 got ffffc000000000000001
+arith_reg:2605 fmul st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000001
+arith_reg:2606 fmul st, st(1)  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_reg:3787 fcom st(1)  # sw want 6501 got 6503
+arith_reg:3788 fcom st(1)  # sw want 7501 got 7503
+arith_reg:3789 fcom st(1)  # sw want 7d01 got 7d03
+arith_reg:3790 fcom st(1)  # sw want 4d01 got 4d03
+arith_reg:3791 fcom st(1)  # sw want 5d01 got 5d03
+arith_reg:3821 fcom st(1)  # sw want 5501 got 5503
+arith_reg:3822 fcom st(1)  # sw want 6d01 got 6d03
+arith_reg:3823 fcom st(1)  # sw want 5501 got 5503
+arith_reg:3824 fcom st(1)  # sw want 4d01 got 4d03
+arith_reg:3825 fcom st(1)  # sw want 4d01 got 4d03
+arith_reg:3919 fcom st(1)  # sw want 5d01 got 5d03
+arith_reg:3920 fcom st(1)  # sw want 4d01 got 4d03
+arith_reg:3952 fcom st(1)  # sw want 5d01 got 5d03
+arith_reg:3953 fcom st(1)  # sw want 4d01 got 4d03
+arith_reg:3985 fcom st(1)  # sw want 6501 got 6503
+arith_reg:3986 fcom st(1)  # sw want 5d01 got 5d03
+arith_reg:4019 fcom st(1)  # sw want 4d01 got 4d03
+arith_reg:4020 fcom st(1)  # sw want 5501 got 5503
+arith_reg:4053 fcom st(1)  # sw want 4d01 got 4d03
+arith_reg:4054 fcom st(1)  # sw want 5d01 got 5d03
+arith_reg:5241 fcomp st(1)  # sw want 7d01 got 7d03
+arith_reg:5242 fcomp st(1)  # sw want 5d01 got 5d03
+arith_reg:5243 fcomp st(1)  # sw want 7501 got 7503
+arith_reg:5244 fcomp st(1)  # sw want 5501 got 5503
+arith_reg:5245 fcomp st(1)  # sw want 7d01 got 7d03
+arith_reg:5275 fcomp st(1)  # sw want 6d01 got 6d03
+arith_reg:5276 fcomp st(1)  # sw want 7501 got 7503
+arith_reg:5277 fcomp st(1)  # sw want 6501 got 6503
+arith_reg:5278 fcomp st(1)  # sw want 4501 got 4503
+arith_reg:5279 fcomp st(1)  # sw want 5d01 got 5d03
+arith_reg:5373 fcomp st(1)  # sw want 4d01 got 4d03
+arith_reg:5374 fcomp st(1)  # sw want 5501 got 5503
+arith_reg:5406 fcomp st(1)  # sw want 5501 got 5503
+arith_reg:5407 fcomp st(1)  # sw want 6501 got 6503
+arith_reg:5439 fcomp st(1)  # sw want 7501 got 7503
+arith_reg:5440 fcomp st(1)  # sw want 4501 got 4503
+arith_reg:5473 fcomp st(1)  # sw want 4501 got 4503
+arith_reg:5474 fcomp st(1)  # sw want 6501 got 6503
+arith_reg:5507 fcomp st(1)  # sw want 4d01 got 4d03
+arith_reg:5508 fcomp st(1)  # sw want 5d01 got 5d03
+arith_reg:6832 fsub st, st(1)  # st0 want 7fffc000000000001234 got 7fffc000000000000000
+arith_reg:6865 fsub st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000000
+arith_reg:6931 fsub st, st(1)  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_reg:6932 fsub st, st(1)  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_reg:6933 fsub st, st(1)  # st0 want 7fffc000000000001234 got 7fffe000000000000000
+arith_reg:6965 fsub st, st(1)  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_reg:6966 fsub st, st(1)  # st0 want ffffc000000000000000 got ffffc000000000000001
+arith_reg:6967 fsub st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000001
+arith_reg:6968 fsub st, st(1)  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_reg:8287 fsubr st, st(1)  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_reg:8288 fsubr st, st(1)  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_reg:8320 fsubr st, st(1)  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_reg:8321 fsubr st, st(1)  # st0 want ffffc000000000000000 got ffffc000000000000001
+arith_reg:8351 fsubr st, st(1)  # st0 want 7fffc000000000001234 got 7fffc000000000000000
+arith_reg:8352 fsubr st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000000
+arith_reg:8354 fsubr st, st(1)  # st0 want 7fffc000000000001234 got 7fffe000000000000000
+arith_reg:8355 fsubr st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000001
+arith_reg:8389 fsubr st, st(1)  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_reg:8817 fdiv st, st(1)  # sw want 0a2a got 0802; tw want ffeb got ffe7; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:8818 fdiv st, st(1)  # tw want f8ff got f9ff; st0 want fffe8000000000000000 got 80000000000000000000
+arith_reg:8851 fdiv st, st(1)  # sw want 1a2a got 1802; tw want febf got fe7f; st0 want ffff8000000000000000 got 80000000000000000000
+arith_reg:8852 fdiv st, st(1)  # tw want fe3f got fe7f; st0 want 7ffe8000000000000000 got 00000000000000000000
+arith_reg:8880 fdiv st, st(1)  # sw want 0020 got 0220
+arith_reg:8885 fdiv st, st(1)  # sw want 3a2a got 3802; tw want bffe got 7ffe; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:8886 fdiv st, st(1)  # st0 want fffec000000000000000 got fffd8000000000000000
+arith_reg:8919 fdiv st, st(1)  # sw want 022a got 0002; tw want fffa got fff9; st0 want ffff8000000000000000 got 80000000000000000000
+arith_reg:8920 fdiv st, st(1)  # sw want 0a2a got 0802; tw want ffeb got ffe3; st0 want 7fff8000000000000000 got 7ffd8000000000000000
+arith_reg:8953 fdiv st, st(1)  # sw want 1a2a got 1802; tw want febf got fe7f; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:8954 fdiv st, st(1)  # tw want e3ff got e7ff; st0 want fffd8000000000000000 got 80000000000000000000
+arith_reg:8982 fdiv st, st(1)  # sw want 1020 got 1220
+arith_reg:8987 fdiv st, st(1)  # sw want 3a2a got 3802; tw want bffe got 7ffe; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:8988 fdiv st, st(1)  # sw want 022a got 0002; tw want fffa got fff8; st0 want ffff8000000000000000 got fffe8000000000000000
+arith_reg:9021 fdiv st, st(1)  # sw want 322a got 3002; tw want afff got 9fff; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:9055 fdiv st, st(1)  # sw want 322a got 3002; tw want afff got 9fff; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:9056 fdiv st, st(1)  # st0 want fffaccccccccccccd000 got fff9999999999999a000
+arith_reg:9089 fdiv st, st(1)  # sw want 322a got 3002; tw want afff got 9fff; st0 want ffff8000000000000000 got 80000000000000000000
+arith_reg:9123 fdiv st, st(1)  # sw want 022a got 0002; tw want fffa got fff9; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:9124 fdiv st, st(1)  # sw want 222a got 2002; tw want faff got f8ff; st0 want ffff8000000000000000 got fffd8000000000000000
+arith_reg:9157 fdiv st, st(1)  # sw want 2a2a got 2802; tw want ebff got e7ff; st0 want ffff8000000000000000 got 80000000000000000000
+arith_reg:9158 fdiv st, st(1)  # tw want f8ff got f9ff; st0 want 7ffd8000000000000000 got 00000000000000000000
+arith_reg:9191 fdiv st, st(1)  # sw want 2a2a got 2802; tw want ebff got e7ff; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:9192 fdiv st, st(1)  # st0 want fffcfffffffffffff800 got fffbfffffffffffff000
+arith_reg:9225 fdiv st, st(1)  # sw want 022a got 0002; tw want fffa got fff9; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:9259 fdiv st, st(1)  # tw want 3ffe got 7ffe; st0 want fc598094be91d5b41800 got 80000000000000000000
+arith_reg:9260 fdiv st, st(1)  # st0 want 7c1b8094be91d5b41800 got 7c1394be91d5b4180000
+arith_reg:9293 fdiv st, st(1)  # sw want 2a2a got 2802; tw want ebff got e7ff; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:9294 fdiv st, st(1)  # sw want 122a got 1002; tw want ffaf got ff9f; st0 want ffff8000000000000000 got 80000000000000000000
+arith_reg:9327 fdiv st, st(1)  # sw want 122a got 1002; tw want ffaf got ff9f; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:9361 fdiv st, st(1)  # sw want 1a2a got 1802; tw want febf got fe3f; st0 want 7fff8000000000000000 got 7ffe8000000000000000
+arith_reg:9362 fdiv st, st(1)  # sw want 0a2a got 0802; tw want ffeb got ffe3; st0 want ffff8000000000000000 got fffe921fb54442d1846a
+arith_reg:9395 fdiv st, st(1)  # sw want 0a2a got 0802; tw want ffeb got ffe3; st0 want 7fff8000000000000000 got 7ffd8000000000000000
+arith_reg:9396 fdiv st, st(1)  # st0 want fffeffffffffffffffff got fffdfffffffffffffffe
+arith_reg:9429 fdiv st, st(1)  # sw want 0a2a got 0802; tw want ffeb got ffe3; st0 want 7fff8000000000000000 got 7ffd8000000000000000
+arith_reg:9430 fdiv st, st(1)  # st0 want fffe8000000000000001 got ffbf8000000000000000
+arith_reg:9463 fdiv st, st(1)  # tw want 3ffe got 7ffe; st0 want 403e8000000000000000 got 00000000000000000000
+arith_reg:9464 fdiv st, st(1)  # tw want fe3f got fe7f; st0 want c0008000000000000000 got 80000000000000000000
+arith_reg:9497 fdiv st, st(1)  # tw want 3ffe got 7ffe; st0 want c03e8000000000000000 got 80000000000000000000
+arith_reg:9498 fdiv st, st(1)  # tw want fff8 got fff9; st0 want 40008000000000000000 got 00000000000000000000
+arith_reg:9583 fdiv st, st(1)  # sw want 1a32 got 1802
+arith_reg:9589 fdiv st, st(1)  # sw want 0a22 got 0802; st0 want 83a4fed7db0004e67679 got 83a4e000000000000000
+arith_reg:9623 fdiv st, st(1)  # sw want 2222 got 2022; st0 want 03e2fed7db0004e67679 got 03e2fed7db0004e67678
+arith_reg:9633 fdiv st, st(1)  # tw want 8fff got 9fff; st0 want c03d8000000000000000 got 80000000000000000000
+arith_reg:9740 fdiv st, st(1)  # st0 want 7fffc000000000001234 got 7fffc000000000000000
+arith_reg:9773 fdiv st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000000
+arith_reg:9839 fdiv st, st(1)  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_reg:9840 fdiv st, st(1)  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_reg:9841 fdiv st, st(1)  # st0 want 7fffc000000000001234 got 7fffe000000000000000
+arith_reg:9873 fdiv st, st(1)  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_reg:9874 fdiv st, st(1)  # st0 want ffffc000000000000000 got ffffc000000000000001
+arith_reg:9875 fdiv st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000001
+arith_reg:9876 fdiv st, st(1)  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_reg:10509 fdivr st, st(1)  # sw want 0a32 got 0802
+arith_reg:10713 fdivr st, st(1)  # sw want 3a22 got 3802; st0 want 83a4fed7db0004e67679 got 83a4e000000000000000
+arith_reg:10714 fdivr st, st(1)  # sw want 0a22 got 0822; st0 want 03e2fed7db0004e67679 got 03e2fed7db0004e67678
+arith_reg:10862 fdivr st, st(1)  # sw want 2020 got 2220
+arith_reg:10865 fdivr st, st(1)  # sw want 2820 got 2a20
+arith_reg:11030 fdivr st, st(1)  # sw want 022a got 0002; tw want fff2 got fff1; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11031 fdivr st, st(1)  # sw want 1a2a got 1802; tw want fcbf got fc7f; st0 want ffff8000000000000000 got 80000000000000000000
+arith_reg:11032 fdivr st, st(1)  # sw want 3a2a got 3802; tw want bffc got 7ffc; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11033 fdivr st, st(1)  # sw want 1a2a got 1802; tw want fcbf got fc7f; st0 want ffff8000000000000000 got 80000000000000000000
+arith_reg:11034 fdivr st, st(1)  # sw want 322a got 3002; tw want 2fff got 1fff; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11035 fdivr st, st(1)  # sw want 3a2a got 3802; tw want bffc got 7ffc; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11036 fdivr st, st(1)  # sw want 222a got 2002; tw want f2ff got f1ff; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11037 fdivr st, st(1)  # sw want 022a got 0002; tw want fff2 got fff1; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11038 fdivr st, st(1)  # sw want 022a got 0002; tw want fff2 got fff1; st0 want ffff8000000000000000 got 80000000000000000000
+arith_reg:11039 fdivr st, st(1)  # sw want 2a2a got 2802; tw want cbff got c7ff; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11040 fdivr st, st(1)  # sw want 122a got 1002; tw want ff2f got ff1f; st0 want ffff8000000000000000 got 80000000000000000000
+arith_reg:11041 fdivr st, st(1)  # sw want 122a got 1002; tw want ff2f got ff1f; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11042 fdivr st, st(1)  # sw want 0a2a got 0802; tw want ffcb got ffc7; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11043 fdivr st, st(1)  # tw want 0fff got 1fff; st0 want fc598094be91d5b41800 got 80000000000000000000
+arith_reg:11044 fdivr st, st(1)  # sw want 3a2a got 3802; tw want bffc got 7ffc; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11045 fdivr st, st(1)  # sw want 322a got 3002; tw want 2fff got 1fff; st0 want 7fff8000000000000000 got 00000000000000000000
+arith_reg:11046 fdivr st, st(1)  # sw want 122a got 1002; tw want ff2f got ff0f; st0 want 7fff8000000000000000 got 7ffe8000000000000000
+arith_reg:11047 fdivr st, st(1)  # sw want 2a2a got 2802; tw want cbff got c3ff; st0 want 7fff8000000000000000 got 7ffd8000000000000000
+arith_reg:11048 fdivr st, st(1)  # sw want 122a got 1002; tw want ff2f got ff0f; st0 want 7fff8000000000000000 got 7ffd8000000000000000
+arith_reg:11049 fdivr st, st(1)  # tw want ffc3 got ffc7; st0 want 403e8000000000000000 got 00000000000000000000
+arith_reg:11050 fdivr st, st(1)  # tw want c3ff got c7ff; st0 want c03e8000000000000000 got 80000000000000000000
+arith_reg:11054 fdivr st, st(1)  # tw want fff8 got fff9; st0 want c03d8000000000000000 got 80000000000000000000
+arith_reg:11064 fdivr st, st(1)  # tw want c3ff got c7ff; st0 want fffe8000000000000000 got 80000000000000000000
+arith_reg:11065 fdivr st, st(1)  # tw want c3ff got c7ff; st0 want 7ffe8000000000000000 got 00000000000000000000
+arith_reg:11066 fdivr st, st(1)  # st0 want fffec000000000000000 got fffd8000000000000000
+arith_reg:11067 fdivr st, st(1)  # sw want 122a got 1002; tw want ff2f got ff0f; st0 want 7fff8000000000000000 got 7ffd8000000000000000
+arith_reg:11068 fdivr st, st(1)  # tw want f0ff got f1ff; st0 want fffd8000000000000000 got 80000000000000000000
+arith_reg:11069 fdivr st, st(1)  # sw want 2a2a got 2802; tw want cbff got c3ff; st0 want ffff8000000000000000 got fffe8000000000000000
+arith_reg:11071 fdivr st, st(1)  # st0 want fffaccccccccccccd000 got fff9999999999999a000
+arith_reg:11073 fdivr st, st(1)  # sw want 3a2a got 3802; tw want bffc got 3ffc; st0 want ffff8000000000000000 got fffd8000000000000000
+arith_reg:11074 fdivr st, st(1)  # tw want f0ff got f1ff; st0 want 7ffd8000000000000000 got 00000000000000000000
+arith_reg:11075 fdivr st, st(1)  # st0 want fffcfffffffffffff800 got fffbfffffffffffff000
+arith_reg:11077 fdivr st, st(1)  # st0 want 7c1b8094be91d5b41800 got 7c1394be91d5b4180000
+arith_reg:11078 fdivr st, st(1)  # sw want 2a2a got 2802; tw want cbff got c7ff; st0 want ffff8000000000000000 got 80000000000000000000
+arith_reg:11080 fdivr st, st(1)  # sw want 3a2a got 3802; tw want bffc got 3ffc; st0 want ffff8000000000000000 got fffe921fb54442d1846a
+arith_reg:11081 fdivr st, st(1)  # st0 want fffeffffffffffffffff got fffdfffffffffffffffe
+arith_reg:11082 fdivr st, st(1)  # st0 want fffe8000000000000001 got ffbf8000000000000000
+arith_reg:11083 fdivr st, st(1)  # tw want 3ffc got 7ffc; st0 want c0008000000000000000 got 80000000000000000000
+arith_reg:11084 fdivr st, st(1)  # tw want f0ff got f1ff; st0 want 40008000000000000000 got 00000000000000000000
+arith_reg:11195 fdivr st, st(1)  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+arith_reg:11196 fdivr st, st(1)  # st0 want 7fffc000000000000000 got ffffc000000000000001
+arith_reg:11228 fdivr st, st(1)  # st0 want ffffc000000000000000 got 7fffe000000000000000
+arith_reg:11229 fdivr st, st(1)  # st0 want ffffc000000000000000 got ffffc000000000000001
+arith_reg:11259 fdivr st, st(1)  # st0 want 7fffc000000000001234 got 7fffc000000000000000
+arith_reg:11260 fdivr st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000000
+arith_reg:11262 fdivr st, st(1)  # st0 want 7fffc000000000001234 got 7fffe000000000000000
+arith_reg:11263 fdivr st, st(1)  # st0 want 7fffc000000000001234 got ffffc000000000000001
+arith_reg:11297 fdivr st, st(1)  # st0 want 7fffe000000000000000 got ffffc000000000000001
+arith_reg:12003 fdivr st(6), st  # sw want 102a got 1002; st6 want fffeffffffffffffffff got fffe921fb54442d1846a
+arith_reg:12017 fdivr st(3), st  # st3 want ffffc000000000000000 got 7fffe000000000000000
+arith_reg:12057 fdiv st(6), st  # st6 want 7fffc000000000001234 got ffffc000000000000000
+arith_reg:12107 fdiv st(2), st  # st2 want ffea8c0c59b3a66b46e0 got ffe6c0c59b3a66b46e00
+arith_reg:12296 fcomp st(6)  # sw want 4d41 got 4d43
+arith_reg:12475 fdivrp st(4), st  # sw want 102a got 1002; tw want f00f got f40f; st3 want 7ffeffffffffffffffff got 00000000000000000000
+arith_reg:12554 fdivp st(5), st  # sw want 102a got 1002; tw want c00f got d00f; st4 want 7ffeffffffffffffffff got 00000000000000000000
+arith_reg:12560 fdivp st(5), st  # st4 want ffd887ae04be66000000 got ffd3f5c097ccc0000000
+arith_reg:12576 fdivp st(2), st  # st1 want ffe9f5b45bb73ee8cb5d got ffe8eb68b76e7dd196ba
+compare:70 ftst  # sw want 3002 got 3000
+compare:73 fxam  # sw want 0000 got 0100
+compare:75 fxam  # sw want 1800 got 1900
+compare:1836 fcompp  # sw want 7d01 got 7d03
+compare:1837 fucompp  # sw want 7500 got 7502
+compare:1838 fcompp  # sw want 4501 got 4503
+compare:1839 fucompp  # sw want 7d00 got 7d02
+compare:1840 fcompp  # sw want 4d01 got 4d03
+compare:1841 fucompp  # sw want 4d00 got 4d02
+compare:1842 fcompp  # sw want 7501 got 7503
+compare:1843 fucompp  # sw want 4501 got 4503
+compare:1844 fcompp  # sw want 6501 got 6503
+compare:1845 fucompp  # sw want 6501 got 6503
+compare:1904 fcompp  # sw want 4501 got 4503
+compare:1905 fucompp  # sw want 4d00 got 4d02
+compare:1906 fcompp  # sw want 4501 got 4503
+compare:1907 fucompp  # sw want 4500 got 4502
+compare:1908 fcompp  # sw want 6501 got 6503
+compare:1909 fucompp  # sw want 6500 got 6502
+compare:1910 fcompp  # sw want 5501 got 5503
+compare:1911 fucompp  # sw want 4d01 got 4d03
+compare:1912 fcompp  # sw want 6501 got 6503
+compare:1913 fucompp  # sw want 4d01 got 4d03
+compare:2100 fcompp  # sw want 7d01 got 7d03
+compare:2101 fucompp  # sw want 4d00 got 4d02
+compare:2102 fcompp  # sw want 4d01 got 4d03
+compare:2103 fucompp  # sw want 6500 got 6502
+compare:2166 fcompp  # sw want 5d01 got 5d03
+compare:2167 fucompp  # sw want 7d00 got 7d02
+compare:2168 fcompp  # sw want 5501 got 5503
+compare:2169 fucompp  # sw want 6d00 got 6d02
+compare:2232 fcompp  # sw want 6501 got 6503
+compare:2233 fucompp  # sw want 5500 got 5502
+compare:2234 fcompp  # sw want 4501 got 4503
+compare:2235 fucompp  # sw want 5500 got 5502
+compare:2300 fcompp  # sw want 7d01 got 7d03
+compare:2301 fucompp  # sw want 6d01 got 6d03
+compare:2302 fcompp  # sw want 7d01 got 7d03
+compare:2303 fucompp  # sw want 5d01 got 5d03
+compare:2368 fcompp  # sw want 7501 got 7503
+compare:2369 fucompp  # sw want 7501 got 7503
+compare:2370 fcompp  # sw want 6d01 got 6d03
+compare:2371 fucompp  # sw want 6501 got 6503
+compare:2456 fucom st(7)  # sw want 6d01 got 6d03
+compare:2506 fucom st(7)  # sw want 6501 got 6503
+misc:34 fchs  # sw want 0800 got 0801; st0 want bfff4000000000000000 got 7fffc000000000000000
+misc:35 fchs  # tw want bffc got 3ffc; st0 want 80008000000000000000 got 80018000000000000000
+misc:36 fchs  # sw want 3000 got 3001; st0 want ffff0000000000000000 got 7fffc000000000000000
+misc:37 fchs  # sw want 1000 got 1001; st0 want ffff4000000000000000 got 7fffc000000000000000
+misc:88 fchs  # st0 want ffffc000000000000000 got 7fffc000000000000000
+misc:124 fabs  # sw want 0800 got 0801; st0 want 3fff4000000000000000 got 7fffc000000000000000
+misc:125 fabs  # tw want ffcb got ffc3; st0 want 00008000000000000000 got 00018000000000000000
+misc:126 fabs  # sw want 2000 got 2001; st0 want 7fff0000000000000000 got 7fffc000000000000000
+misc:127 fabs  # sw want 0800 got 0801; st0 want 7fff4000000000000000 got 7fffc000000000000000
+misc:178 fabs  # st0 want ffffc000000000000000 got 7fffc000000000000000
+misc:600 fsqrt  # sw want 1002 got 1000
+misc:601 fsqrt  # sw want 0002 got 0000
+misc:602 fsqrt  # sw want 0002 got 0000
+misc:603 fsqrt  # sw want 0002 got 0000
+misc:604 fsqrt  # sw want 3802 got 3800
+misc:605 fsqrt  # sw want 3002 got 3000
+misc:606 fsqrt  # sw want 1802 got 1800
+misc:607 fsqrt  # sw want 2002 got 2000
+misc:608 fsqrt  # sw want 2802 got 2800
+misc:609 fsqrt  # sw want 3802 got 3800
+misc:610 fsqrt  # sw want 2002 got 2000
+misc:611 fsqrt  # sw want 2802 got 2800
+misc:1669 frndint  # sw want 1822 got 1820
+misc:1670 frndint  # sw want 3022 got 3020
+misc:1671 frndint  # sw want 2222 got 2220
+misc:1672 frndint  # sw want 1822 got 1820
+misc:1673 frndint  # sw want 2022 got 2020
+misc:1674 frndint  # sw want 2822 got 2820
+misc:1675 frndint  # sw want 0222 got 0220
+misc:1676 frndint  # sw want 0022 got 0020
+misc:1677 frndint  # sw want 3022 got 3020
+misc:1678 frndint  # sw want 1022 got 1020
+misc:1679 frndint  # sw want 0a22 got 0a20
+misc:1680 frndint  # sw want 3822 got 3820
+misc:2350 fxtract  # sw want 1801 got 1800; st0 want 7fffe000000000000000 got 7fffa000000000000000; st1 want 7fffe000000000000000 got 7fffa000000000000000
+misc:2351 fxtract  # sw want 1801 got 1800; st0 want ffffc000000000000001 got ffff8000000000000001; st1 want ffffc000000000000001 got ffff8000000000000001
+misc:2353 fxtract  # sw want 3002 got 3000
+misc:2407 fxtract  # tw want 000a got 0002; st1 want ffffc000000000000000 got 40008000000000000000
+misc:2420 fscale  # sw want 0002 got 0000
+misc:2421 fscale  # sw want 0801 got 0800; tw want ffeb got ffe7; st0 want ffffc000000000000000 got 00000000000000000000
+misc:2424 fscale  # sw want 2801 got 2800; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2434 fscale  # sw want 0228 got 0000
+misc:2437 fscale  # sw want 0228 got 0000
+misc:2438 fscale  # sw want 1802 got 1800
+misc:2442 fscale  # sw want 1001 got 1000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2452 fscale  # sw want 0a28 got 0800
+misc:2455 fscale  # sw want 0a28 got 0800
+misc:2456 fscale  # sw want 0802 got 0800
+misc:2460 fscale  # sw want 0001 got 0000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2470 fscale  # sw want 3a28 got 3800
+misc:2473 fscale  # sw want 3228 got 3000
+misc:2474 fscale  # sw want 1802 got 1800
+misc:2478 fscale  # sw want 2001 got 2000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2488 fscale  # sw want 2228 got 2000
+misc:2491 fscale  # sw want 2a28 got 2800
+misc:2492 fscale  # sw want 2002 got 2000
+misc:2496 fscale  # sw want 0001 got 0000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2506 fscale  # sw want 2a28 got 2800
+misc:2509 fscale  # sw want 1a28 got 1800
+misc:2510 fscale  # sw want 2002 got 2000
+misc:2514 fscale  # sw want 0001 got 0000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2524 fscale  # sw want 0228 got 0000
+misc:2527 fscale  # sw want 2228 got 2000
+misc:2528 fscale  # sw want 1002 got 1000
+misc:2532 fscale  # sw want 3801 got 3800; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2542 fscale  # sw want 1a28 got 1800
+misc:2545 fscale  # sw want 1a28 got 1800
+misc:2546 fscale  # sw want 3002 got 3000
+misc:2550 fscale  # sw want 3001 got 3000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2560 fscale  # sw want 3228 got 3000
+misc:2563 fscale  # sw want 1228 got 1000
+misc:2564 fscale  # sw want 1802 got 1800
+misc:2568 fscale  # sw want 2001 got 2000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2578 fscale  # sw want 0a28 got 0800
+misc:2581 fscale  # sw want 2228 got 2000
+misc:2582 fscale  # sw want 2002 got 2000
+misc:2586 fscale  # sw want 2001 got 2000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2596 fscale  # sw want 0a28 got 0800
+misc:2599 fscale  # sw want 2228 got 2000
+misc:2600 fscale  # sw want 3802 got 3800
+misc:2604 fscale  # sw want 1001 got 1000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2614 fscale  # sw want 0228 got 0000
+misc:2617 fscale  # sw want 1a28 got 1800
+misc:2618 fscale  # sw want 3802 got 3800
+misc:2622 fscale  # sw want 1801 got 1800; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2627 fscale  # sw want 3a28 got 3800
+misc:2629 fscale  # sw want 2228 got 2000
+misc:2632 fscale  # sw want 2228 got 2000
+misc:2633 fscale  # sw want 3a28 got 3800
+misc:2635 fscale  # sw want 1a28 got 1800
+misc:2636 fscale  # sw want 2802 got 2800
+misc:2640 fscale  # sw want 2001 got 2000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2641 fscale  # tw want 7ffe got bffe; st0 want 80000000000000000000 got 80001fffffffffffffff
+misc:2650 fscale  # sw want 022a got 0002
+misc:2653 fscale  # sw want 0a2a got 0802
+misc:2656 fscale  # sw want 3000 got 3002
+misc:2657 fscale  # sw want 2000 got 2002
+misc:2658 fscale  # sw want 2001 got 2002; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2672 fscale  # sw want 0002 got 0000
+misc:2676 fscale  # sw want 0001 got 0000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2677 fscale  # sw want 3801 got 3800; st0 want ffffc000000000000000 got ffff8000000000000000
+misc:2693 fscale  # sw want 2801 got 2800; st0 want ffffc000000000000000 got ffff8000000000000001
+misc:2695 fscale  # sw want 3801 got 3800
+misc:2696 fscale  # sw want 3001 got 3000
+misc:2697 fscale  # sw want 1801 got 1800
+misc:2698 fscale  # sw want 3801 got 3800
+misc:2699 fscale  # sw want 2001 got 2000
+misc:2700 fscale  # sw want 2801 got 2800
+misc:2701 fscale  # sw want 0001 got 0000
+misc:2702 fscale  # sw want 3801 got 3800
+misc:2703 fscale  # sw want 0801 got 0800
+misc:2704 fscale  # sw want 2001 got 2000
+misc:2705 fscale  # sw want 3001 got 3000
+misc:2706 fscale  # sw want 2001 got 2000
+misc:2707 fscale  # sw want 3001 got 3000
+misc:2708 fscale  # sw want 3001 got 3000
+misc:2709 fscale  # sw want 1001 got 1000
+misc:2710 fscale  # sw want 1001 got 1000
+misc:2711 fscale  # sw want 2001 got 2000; st0 want 7fffe000000000000000 got ffff8000000000000001
+misc:2712 fscale  # sw want 2001 got 2000
+misc:2725 fscale  # sw want 3802 got 3800
+misc:2729 fscale  # sw want 3001 got 3000; st0 want ffffc000000000000001 got ffff8000000000000001
+misc:2730 fscale  # sw want 1001 got 1000; st0 want ffffc000000000000000 got 7fff8000000000000000
+misc:2747 fscale  # sw want 0801 got 0800; st0 want 7fffc000000000000000 got ffff8000000000000001
+misc:2751 fscale  # sw want 1228 got 1000
+misc:2752 fscale  # sw want 0a28 got 0800
+misc:2754 fscale  # sw want 2028 got 2000; tw want f0ff got f2ff; st0 want 7ffeffffffffffffffff got 7fff8000000000000000
+misc:2760 fscale  # sw want 1828 got 1800; tw want fc3f got fcbf; st0 want fffeffffffffffffffff got ffff8000000000000000
+misc:2764 fscale  # sw want 2830 got 2800
+misc:2765 fscale  # sw want 2028 got 2000; tw want f0ff got f2ff; st0 want fffeffffffffffffffff got ffff8000000000000000
+misc:2766 fscale  # sw want 0030 got 0000
+misc:2768 fscale  # sw want 2030 got 2000
+misc:2770 fscale  # sw want 2030 got 2000
+misc:2774 fscale  # sw want 1228 got 1000
+misc:2776 fscale  # sw want 2030 got 2000
+misc:2777 fscale  # sw want 2830 got 2800
+misc:2778 fscale  # sw want 1a30 got 1800; tw want fcbf got fc7f; st0 want 80000000000000000001 got 80000000000000000000
+misc:2780 fscale  # sw want 2830 got 2800
+misc:2781 fscale  # sw want 0028 got 0000; tw want fff0 got fff2; st0 want 7ffeffffffffffffffff got 7fff8000000000000000
+misc:2782 fscale  # sw want 1228 got 1000
+misc:2783 fscale  # sw want 1828 got 1800; tw want fc3f got fcbf; st0 want fffeffffffffffffffff got ffff8000000000000000
+misc:2789 fscale  # sw want 2830 got 2800
+misc:2792 fscale  # sw want 1030 got 1000
+misc:2795 fscale  # sw want 0a28 got 0800
+misc:2798 fscale  # sw want 2230 got 2000; tw want f2ff got f1ff; st0 want 00000000000000000001 got 00000000000000000000
+misc:2800 fscale  # sw want 0030 got 0000
+misc:2801 fscale  # sw want 2830 got 2800
+misc:2803 fscale  # sw want 1a30 got 1800; tw want fcbf got fc7f; st0 want 80000000000000000001 got 80000000000000000000
+misc:2804 fscale  # sw want 2030 got 2000
+misc:2805 fscale  # sw want 2830 got 2800
+misc:2806 fscale  # sw want 0830 got 0800
+misc:2809 fscale  # sw want 3228 got 3000
+misc:2810 fscale  # sw want 3a28 got 3800
+misc:2813 fscale  # sw want 1228 got 1000
+misc:2815 fscale  # sw want 0228 got 0000
+misc:2817 fscale  # sw want 1828 got 1800; tw want fc3f got fcbf; st0 want fffeffffffffffffffff got ffff8000000000000000
+misc:2819 fscale  # sw want 3228 got 3000
+misc:2823 fscale  # sw want 3830 got 3800
+misc:2824 fscale  # sw want 3a28 got 3800
+misc:2826 fscale  # sw want 3028 got 3000; tw want 0fff got 2fff; st0 want 7ffeffffffffffffffff got 7fff8000000000000000
+misc:2831 fscale  # sw want 0228 got 0000
+misc:2834 fscale  # sw want 3a30 got 3800; tw want bffc got 7ffc; st0 want 80000000000000000001 got 80000000000000000000
+misc:2835 fscale  # sw want 2030 got 2000
+misc:2836 fscale  # sw want 0830 got 0800
+misc:2838 fscale  # sw want 2a28 got 2800
+misc:2839 fscale  # sw want 0830 got 0800
+misc:2847 fscale  # sw want 3a30 got 3800; tw want bffc got 7ffc; st0 want 80000000000000000001 got 80000000000000000000
+misc:2848 fscale  # sw want 2030 got 2000
+misc:2849 fscale  # sw want 3030 got 3000
+misc:2853 fscale  # sw want 3228 got 3000
+misc:2854 fscale  # sw want 1228 got 1000
+misc:2856 fscale  # sw want 0228 got 0000
+misc:2859 fscale  # sw want 3030 got 3000
+misc:2861 fscale  # sw want 2828 got 2800; tw want c3ff got cbff; st0 want fffeffffffffffffffff got ffff8000000000000000
+misc:2870 fscale  # sw want 0028 got 0000; tw want fff0 got fff2; st0 want fffeffffffffffffffff got ffff8000000000000000
+misc:2876 fscale  # sw want 1030 got 1000
+misc:2877 fscale  # sw want 3028 got 3000; tw want 0fff got 2fff; st0 want 7ffeffffffffffffffff got 7fff8000000000000000
+misc:2879 fscale  # sw want 2030 got 2000
+misc:2880 fscale  # sw want 2a28 got 2800
+misc:2883 fscale  # sw want 1030 got 1000
+misc:2886 fscale  # sw want 1030 got 1000
+misc:2887 fscale  # sw want 3830 got 3800
+misc:2888 fscale  # sw want 1228 got 1000
+misc:2889 fscale  # sw want 3a30 got 3800; tw want bffc got 7ffc; st0 want 00000000000000000001 got 00000000000000000000
+misc:2890 fscale  # sw want 2030 got 2000
+misc:2891 fscale  # sw want 1a28 got 1800
+misc:2893 fscale  # sw want 2230 got 2000; tw want f2ff got f1ff; st0 want 80000000000000000001 got 80000000000000000000
+misc:2894 fscale  # sw want 0030 got 0000
+misc:2895 fscale  # sw want 3828 got 3800; tw want 3ffc got bffc; st0 want 7ffeffffffffffffffff got 7fff8000000000000000
+misc:2896 fscale  # sw want 2028 got 2000; tw want f0ff got f2ff; st0 want 7ffeffffffffffffffff got 7fff8000000000000000
+misc:2897 fscale  # sw want 3030 got 3000
+misc:3133 fprem  # sw want 1801 got 1803
+misc:3147 fprem  # sw want 0000 got 0002
+misc:3148 fprem  # sw want 3800 got 3802
+misc:3149 fprem  # sw want 0001 got 0003
+misc:3183 fprem  # st0 want 7fffc000000000001234 got ffffc000000000000000
+misc:3200 fprem  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+misc:3201 fprem  # st0 want 7fffc000000000001234 got 7fffe000000000000000
+misc:3237 fprem  # st0 want 7fffc000000000001234 got 7fffc000000000000000
+misc:3624 fprem1  # sw want 3001 got 3003
+misc:3638 fprem1  # sw want 3000 got 3002
+misc:3639 fprem1  # sw want 3000 got 3002
+misc:3640 fprem1  # sw want 0801 got 0803
+misc:3674 fprem1  # st0 want 7fffc000000000001234 got ffffc000000000000000
+misc:3691 fprem1  # st0 want 7fffc000000000000000 got 7fffe000000000000000
+misc:3692 fprem1  # st0 want 7fffc000000000001234 got 7fffe000000000000000
+misc:3728 fprem1  # st0 want 7fffc000000000001234 got 7fffc000000000000000
+store:766 fst qword ptr [bx]  # sw want 0a28 got 0a20; mem want 000000000000f07f58a821475014b562 got 000000000000f03f58a821475014b562
+store:767 fst qword ptr [bx]  # sw want 1028 got 1020; mem want ffffffffffffef7f36159d1f8dd2d50c got ffffffffffffef3f36159d1f8dd2d50c
+store:768 fst qword ptr [bx]  # sw want 3a28 got 3a20; mem want 000000000000f07f61c1df87bc2eabbb got 000000000000f03f61c1df87bc2eabbb
+store:769 fst qword ptr [bx]  # sw want 0828 got 0820; mem want ffffffffffffef7fe2ed7462e7494c56 got ffffffffffffef3fe2ed7462e7494c56
+store:770 fst qword ptr [bx]  # sw want 2228 got 2220; mem want 000000000000f0ff57273c444b79de63 got 000000000000f0bf57273c444b79de63
+store:771 fst qword ptr [bx]  # sw want 1228 got 1220; mem want 000000000000f0ffef610cddc2c7d3b5 got 000000000000f0bfef610cddc2c7d3b5
+store:772 fst qword ptr [bx]  # sw want 2828 got 2820; mem want ffffffffffffefff4e77781005d9ef63 got ffffffffffffefbf4e77781005d9ef63
+store:773 fst qword ptr [bx]  # sw want 2028 got 2020; mem want ffffffffffffefff09f9c17b546ad57a got ffffffffffffefbf09f9c17b546ad57a
+store:1103 fstp qword ptr [bx]  # sw want 1a28 got 1a20; mem want 000000000000f07f235a3a09d0bc808e got 000000000000f03f235a3a09d0bc808e
+store:1104 fstp qword ptr [bx]  # sw want 3028 got 3020; mem want ffffffffffffef7f725112567846cba8 got ffffffffffffef3f725112567846cba8
+store:1105 fstp qword ptr [bx]  # sw want 2a28 got 2a20; mem want 000000000000f07f86da203b1ac344f6 got 000000000000f03f86da203b1ac344f6
+store:1106 fstp qword ptr [bx]  # sw want 3828 got 3820; mem want ffffffffffffef7fb41928afeae40f77 got ffffffffffffef3fb41928afeae40f77
+store:1107 fstp qword ptr [bx]  # sw want 3a28 got 3a20; mem want 000000000000f0ffd7a38ece66551839 got 000000000000f0bfd7a38ece66551839
+store:1108 fstp qword ptr [bx]  # sw want 1228 got 1220; mem want 000000000000f0ff5bd269db12061385 got 000000000000f0bf5bd269db12061385
+store:1109 fstp qword ptr [bx]  # sw want 1028 got 1020; mem want ffffffffffffefff0013a1eafe6dd035 got ffffffffffffefbf0013a1eafe6dd035
+store:1110 fstp qword ptr [bx]  # sw want 1028 got 1020; mem want ffffffffffffefff98510357c7292056 got ffffffffffffefbf98510357c7292056
+trans:372 fptan  # tw want affc got 8ffc; st0 want 7fffc000000000000000 got 3fff8000000000000000
+trans:373 fptan  # sw want 2801 got 2800; tw want 2bff got 23ff; st0 want 7fffe000000000000000 got 3fff8000000000000000
+trans:374 fptan  # tw want fffa got fff8; st0 want ffffc000000000000000 got 3fff8000000000000000
+trans:375 fpatan  # st0 want 3ffda258bc5962709bba got 3ffda258bc5962709901
+trans:376 fpatan  # st0 want 3ffd8dc74c0ee8548388 got 3ffd8dc74c0ee8548273
+trans:377 fpatan  # st0 want 3ffbadadbcac249d871d got 3ffbadadbcac249d821a
+trans:378 fpatan  # st0 want 3ffccd0823164333dc33 got 3ffccd0823164333deac
+trans:379 fpatan  # st0 want 3ffda1aa28662a270994 got 3ffda1aa28662a2708a4
+trans:380 fpatan  # st0 want 3ffe91868a821b0bd87a got 3ffe91868a821b0bd196
+trans:381 fpatan  # st0 want 3ffdffc9222c53e895cc got 3ffdffc9222c53e89244
+trans:382 fpatan  # st0 want 3ffcb56f20c4c6ca5e43 got 3ffcb56f20c4c6ca5ec8
+trans:383 fpatan  # st0 want 3ffe8c3f1b98625008a0 got 3ffe8c3f1b9862500120
+trans:384 fpatan  # st0 want 3ffd95904faf6222cac9 got 3ffd95904faf6222cca4
+trans:385 fpatan  # st0 want 3ff3c8f582a1642b1126 got 3ff3c8f582a1642b0800
+trans:386 fpatan  # st0 want 3ffeb1ee827cd185c468 got 3ffeb1ee827cd185c53c
+trans:387 fpatan  # st0 want 3ffbaee119c96575b595 got 3ffbaee119c96575b24a
+trans:388 fpatan  # st0 want 3ffeb6dd4a36f96ceb08 got 3ffeb6dd4a36f96ce83e
+trans:389 fpatan  # st0 want 3ffec2f919c1551e67ea got 3ffec2f919c1551e6932
+trans:390 fpatan  # st0 want 3ffcdba3a7750090feaa got 3ffcdba3a7750090f9ab
+trans:391 fpatan  # st0 want 3ffea7078c2d27de4746 got 3ffea7078c2d27de4ccc
+trans:392 fpatan  # st0 want 3ffeb6841770b0769333 got 3ffeb6841770b07695df
+trans:393 fpatan  # st0 want 3ffe82543e61d7e00697 got 3ffe82543e61d7e0018c
+trans:394 fpatan  # st0 want 3ffcf4e9ce0ba26bbc02 got 3ffcf4e9ce0ba26bc25c
+trans:395 fpatan  # st0 want 3ffe8e0dde3ed82086b0 got 3ffe8e0dde3ed820817a
+trans:396 fpatan  # st0 want 3ffebc1b2642e69e5bfb got 3ffebc1b2642e69e5baf
+trans:397 fpatan  # st0 want 3ffcb08b674084e859bd got 3ffcb08b674084e85e6c
+trans:398 fpatan  # st0 want 3ffe93aaa4ce49f5977b got 3ffe93aaa4ce49f59644
+trans:399 fpatan  # st0 want 3ffeb3e73679ce00d8a5 got 3ffeb3e73679ce00db3d
+trans:400 fpatan  # st0 want 3ffa80869ded82ea8eb7 got 3ffa80869ded82ea94fe
+trans:401 fpatan  # st0 want 3ffeafcb67deac6e90c6 got 3ffeafcb67deac6e92a2
+trans:402 fpatan  # st0 want 3ffb8e4b057094ce2667 got 3ffb8e4b057094ce25c2
+trans:403 fpatan  # st0 want 3ffaf49822d9d15b124f got 3ffaf49822d9d15b18f1
+trans:404 fpatan  # st0 want 3ffec7b3957cbe7e6250 got 3ffec7b3957cbe7e5fcf
+trans:405 fpatan  # st0 want 3ffa8503a32a9a6931d4 got 3ffa8503a32a9a692a82
+trans:406 fpatan  # st0 want 3ffdc2305a4b45483e12 got 3ffdc2305a4b4548407e
+trans:407 fpatan  # st0 want 3ffec83c34369ee13b44 got 3ffec83c34369ee13716
+trans:408 fpatan  # st0 want 3ffcd2daf988a762c844 got 3ffcd2daf988a762c520
+trans:409 fpatan  # st0 want 3ff999a2b7ff4f7adc0d got 3ff999a2b7ff4f7adb00
+trans:410 fpatan  # st0 want 3ffc9b52973bf6c58169 got 3ffc9b52973bf6c5834d
+trans:411 fpatan  # st0 want 3ffdf699657e159d978d got 3ffdf699657e159d9407
+trans:412 fpatan  # st0 want 3ffbad7a53da6476015f got 3ffbad7a53da6475ffc0
+trans:413 fpatan  # st0 want 3ffe878584986ecad97a got 3ffe878584986ecadd36
+trans:414 fpatan  # st0 want 3ffdcc9b6aee2e1f4ce3 got 3ffdcc9b6aee2e1f4df0
+trans:415 fpatan  # st0 want 3ffe9ace1599112693ee got 3ffe9ace15991126964e
+trans:416 fpatan  # st0 want 3ffeb6e2057c40ab4b8e got 3ffeb6e2057c40ab475c
+trans:417 fpatan  # st0 want 3ffdf1cf5eb8b19d59fa got 3ffdf1cf5eb8b19d5b52
+trans:418 fpatan  # st0 want 3ffcb13b0357f58b72d2 got 3ffcb13b0357f58b7135
+trans:419 fpatan  # st0 want 3ffc942e79582fe1959b got 3ffc942e79582fe19164
+trans:420 fpatan  # st0 want 3ffd89d1bdaa3695ead3 got 3ffd89d1bdaa3695eda2
+trans:421 fpatan  # st0 want 3ffea4c8210fa9e21587 got 3ffea4c8210fa9e21080
+trans:422 fpatan  # st0 want 3ffcd1c55a56d190ff6c got 3ffcd1c55a56d190ffbb
+trans:423 fpatan  # st0 want 3ffdad1e1ecd8dfe8d12 got 3ffdad1e1ecd8dfe8c38
+trans:424 fpatan  # st0 want 3ffde57e56f1f12458f4 got 3ffde57e56f1f12452fa
+trans:425 fpatan  # st0 want 3ffdec981013d0c99537 got 3ffdec981013d0c99ace
+trans:426 fpatan  # st0 want 3ffec693154a913f75c8 got 3ffec693154a913f734e
+trans:427 fpatan  # st0 want 3ffcd5f75a8ef006b136 got 3ffcd5f75a8ef006ac6a
+trans:428 fpatan  # st0 want 3ffe92af7fab4dbed534 got 3ffe92af7fab4dbed54e
+trans:429 fpatan  # st0 want 3ffe8975b16c80ea4ce7 got 3ffe8975b16c80ea483a
+trans:430 fpatan  # st0 want 3ffea27f65bab9886350 got 3ffea27f65bab98869c0
+trans:431 fpatan  # st0 want 3ffba6bd56ebf449e460 got 3ffba6bd56ebf449e4f8
+trans:432 fpatan  # st0 want 3ffea4dbc240cc5b6fd8 got 3ffea4dbc240cc5b6d52
+trans:433 fpatan  # st0 want 3ffeb5a7c0df61fbb86f got 3ffeb5a7c0df61fbbb62
+trans:434 fpatan  # st0 want 3ffc9b4c63018363ab7d got 3ffc9b4c63018363ad9e
+trans:435 fpatan  # st0 want 3ffcfc213fa26d14d332 got 3ffcfc213fa26d14df86
+trans:436 fpatan  # st0 want 3ff8ff4312b8a9eff125 got 3ff8ff4312b8a9eff600
+trans:437 fpatan  # st0 want 3ffe982901eec44738f9 got 3ffe982901eec4473a09
+trans:438 fpatan  # st0 want 3ffea0e66c3b2ebe9e06 got 3ffea0e66c3b2ebe9c3c
+trans:439 fpatan  # st0 want 3ffe9bdc029fbcecfa7f got 3ffe9bdc029fbcecf76e
+trans:440 fpatan  # st0 want 3ffe85f91b65336624be got 3ffe85f91b65336625d6
+trans:441 fpatan  # st0 want 3ffeb11a1c5adc1a041e got 3ffeb11a1c5adc1a059d
+trans:442 fpatan  # st0 want 3ff9d09ab6d47be7e2c0 got 3ff9d09ab6d47be7e101
+trans:443 fpatan  # st0 want 3ffec0d3a1d3cc411f1f got 3ffec0d3a1d3cc412159
+trans:444 fpatan  # st0 want 3ffe92c60d2131ee1e2c got 3ffe92c60d2131ee1da4
+trans:445 fpatan  # st0 want 3ffdeb9fc2117de10245 got 3ffdeb9fc2117de10512
+trans:446 fpatan  # st0 want 3ffd9d0cc354305a814b got 3ffd9d0cc354305a814e
+trans:447 fpatan  # st0 want 3ffec8aec60677f0f1a5 got 3ffec8aec60677f0f66c
+trans:448 fpatan  # st0 want 3ffeb387a290111c1c7f got 3ffeb387a290111c2042
+trans:449 fpatan  # st0 want 3ffdde23f65671b61871 got 3ffdde23f65671b61072
+trans:450 fpatan  # st0 want 3ff9e61bca40e5e7b87f got 3ff9e61bca40e5e7bf00
+trans:451 fpatan  # st0 want 3ffcdbc731eb4f588517 got 3ffcdbc731eb4f587aff
+trans:452 fpatan  # st0 want 3ffbeaecf96eb4d28323 got 3ffbeaecf96eb4d27e06
+trans:453 fpatan  # st0 want 3ffcde0a6643d64d4b6f got 3ffcde0a6643d64d4674
+trans:454 fpatan  # st0 want 3ffea6bb82dfc05eefca got 3ffea6bb82dfc05eee46
+trans:455 fpatan  # st0 want 3ffdcf631c3be50d573f got 3ffdcf631c3be50d5642
+trans:456 fpatan  # st0 want 3ffec59391f94b1e1b85 got 3ffec59391f94b1e19a0
+trans:457 fpatan  # st0 want 3ffebc6649f9b8e07071 got 3ffebc6649f9b8e06f2c
+trans:458 fpatan  # st0 want 3ffe877b69197268e38a got 3ffe877b69197268e098
+trans:459 fpatan  # st0 want 3ffe89acef91fed1e82f got 3ffe89acef91fed1eaad
+trans:460 fpatan  # st0 want 3ffdd9d6050538493772 got 3ffdd9d60505384933cc
+trans:461 fpatan  # st0 want 3ffddb6164ab674b6898 got 3ffddb6164ab674b6e09
+trans:462 fpatan  # st0 want 3ffe824f3b49cc94efbb got 3ffe824f3b49cc94ea24
+trans:463 fpatan  # st0 want 3ffe991cd35cc78051f8 got 3ffe991cd35cc7805343
+trans:464 fpatan  # st0 want 3ffe80711bd857fed19c got 3ffe80711bd857fecc0a
+trans:465 fpatan  # st0 want 3ffe9ba2fd38662d60a3 got 3ffe9ba2fd38662d6594
+trans:466 fpatan  # st0 want 3ffdeda02450d073cfc2 got 3ffdeda02450d073d272
+trans:467 fpatan  # st0 want 3ffe8f44b6d5eacd57b5 got 3ffe8f44b6d5eacd5cea
+trans:468 fpatan  # st0 want 3ffe814fdaf37117c3e3 got 3ffe814fdaf37117c540
+trans:469 fpatan  # st0 want 3ffeabbf845949745737 got 3ffeabbf845949744f23
+trans:470 fpatan  # st0 want 3ffcc475f36e7bfb96e6 got 3ffcc475f36e7bfb93e8
+trans:471 fpatan  # st0 want 3ffe80180e20c365aa1b got 3ffe80180e20c365a5d0
+trans:472 fpatan  # st0 want 3ffe8017ae836055a041 got 3ffe8017ae8360559fdc
+trans:473 fpatan  # st0 want 3ffe9b9af270e20c1123 got 3ffe9b9af270e20c1430
+trans:474 fpatan  # st0 want 3ffebb776e1407e8b203 got 3ffebb776e1407e8b4e0
+trans:475 fpatan  # st0 want 3ffdd7dfeb19b754ea53 got 3ffdd7dfeb19b754eada
+trans:476 fpatan  # st0 want 3ffce7624f31023df57c got 3ffce7624f31023df22e
+trans:477 fpatan  # st0 want 3ffcdd3da288b976a5f5 got 3ffcdd3da288b976a6ee
+trans:478 fpatan  # st0 want 3ffeb15c443bda4ad35a got 3ffeb15c443bda4ad3f2
+trans:479 fpatan  # st0 want 3ffe975f556f64978823 got 3ffe975f556f64978960
+trans:480 fpatan  # st0 want 3ffe8373b2c3f336a048 got 3ffe8373b2c3f3369f0e
+trans:481 fpatan  # st0 want 3ffec1a7a6132b039f59 got 3ffec1a7a6132b03a4be
+trans:482 fpatan  # st0 want 3ffe83f64f99cab4863d got 3ffe83f64f99cab48536
+trans:483 fpatan  # st0 want 3ffec66bff23c3f3f30b got 3ffec66bff23c3f3f140
+trans:484 fpatan  # st0 want 3ffe9c045a226c44f60a got 3ffe9c045a226c44f5dd
+trans:485 fpatan  # st0 want 3ffd9051d2048834038a got 3ffd9051d20488340199
+trans:486 fpatan  # st0 want 3ffd94aae24eaa371c62 got 3ffd94aae24eaa37154e
+trans:487 fpatan  # st0 want 3ffe8caab004bb98ca72 got 3ffe8caab004bb98c680
+trans:488 fpatan  # st0 want 3ffcf0c2fcddc09a3c02 got 3ffcf0c2fcddc09a3f73
+trans:489 fpatan  # st0 want 3ffeadd4357c9ed146bb got 3ffeadd4357c9ed14714
+trans:490 fpatan  # st0 want 3ffe81419dac2e80a9fd got 3ffe81419dac2e80abb6
+trans:491 fpatan  # st0 want 3ffd895122b28f72f5f5 got 3ffd895122b28f72fc12
+trans:492 fpatan  # st0 want 3ffdbfc5839a025952f6 got 3ffdbfc5839a025950f6
+trans:493 fpatan  # st0 want 3ffdef72e99bff499aa4 got 3ffdef72e99bff499ece
+trans:494 fpatan  # st0 want 3ffeb1e987c24ab374ed got 3ffeb1e987c24ab374c2
+trans:495 fpatan  # sw want 3020 got 3000; st0 want 3fffc90fdaa22168c235 got 3fffc90fdaa22168c000
+trans:496 fpatan  # sw want 3020 got 3000; st0 want 3fffc90fdaa22168c235 got 3fffc90fdaa22168c000
+trans:498 fpatan  # sw want 1001 got 1000
+trans:748 fsin  # sw want 3001 got 3000
+trans:873 fcos  # sw want 3001 got 3000
+trans:998 fsincos  # sw want 1801 got 1800

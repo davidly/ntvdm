@@ -1,0 +1,12 @@
+tap starting, should tend towards 1.2020569031595942854...
+first implementation...
+  at 10 iterations:  1.1975319857E+00
+  at 100 iterations:  1.2020074007E+00
+  at 1000 iterations:  1.2020564037E+00
+  at 10000 iterations:  1.2020568988E+00
+second implementation...
+  at 10 iterations:  1.6666666667E+00
+  at 100 iterations:  1.2658227848E+00
+  at 1000 iterations:  1.2315270936E+00
+  at 10000 iterations:  1.1960291831E+00
+tap completed with great success

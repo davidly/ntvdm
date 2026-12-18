@@ -1,0 +1,255 @@
+"""Quick smoke test for ntvdm. Assumes ntvdm has been built in the repo root.
+
+    python3 tests/smoke.py            # run everything (well under a minute)
+    python3 tests/smoke.py -k x87     # only checks whose name contains x87
+    python3 tests/smoke.py --update   # rewrite the baselines after an intended change
+
+Checks:
+  programs   prebuilt sample programs from several compilers, output compared to baselines
+  build      compile, link and run with Turbo C 2, MSC 5, Turbo Pascal 7 and TASM from this repo
+  x87        tests/test_8087.py (without the dos_compilers tests) and a sample of the test87 vectors
+  dos        tests/test_dos_handles.py and tests/test_timer_registers.py
+  cpu        test86 edge cases, when test86/test86 has been built (test86/ms.sh)
+  disasm     the instruction disassembler against a golden listing, when a C++ compiler is available
+
+More thorough: test86 (full CPU suite), test87/run87.py (all x87 vectors), tests/runall.sh
+(every compiler suite), and perfrun.sh in the sibling dos_compilers repo.
+"""
+import argparse
+import gzip
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TESTS = ROOT / 'tests'
+BASE = TESTS / 'smoke_baseline'
+EXE = 'ntvdm.exe' if os.name == 'nt' else 'ntvdm'
+EMU = Path(os.environ.get('NTVDM', ROOT / EXE)).resolve()
+UPPER = ['-u'] if os.name != 'nt' else []
+
+# Lines that depend on the host clock or on programs that poll it.
+VOLATILE = re.compile(r'elapsed|seconds|time:|runtime in ms|8086 cycles|clock rate|approx ms', re.I)
+
+
+class Failure(Exception):
+    pass
+
+
+def ntvdm(args, cwd, timeout=60):
+    r = subprocess.run([str(EMU), *UPPER, '-c', *args], cwd=cwd, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+    return r.returncode, r.stdout.decode('latin-1').replace('\r\n', '\n')
+
+
+def stable(text):
+    return '\n'.join(line.rstrip() for line in text.split('\n') if not VOLATILE.search(line)).strip() + '\n'
+
+
+def baseline(name, text, update):
+    path = BASE / (name + '.txt')
+    if update or not path.exists():
+        BASE.mkdir(exist_ok=True)
+        path.write_text(text)
+        return 'baseline written'
+    want = path.read_text()
+    if want != text:
+        w, g = want.split('\n'), text.split('\n')
+        for i, (a, b) in enumerate(zip(w + [''] * len(g), g + [''] * len(w))):
+            if a != b:
+                raise Failure('%s differs from %s at line %d:\n      want: %s\n      got:  %s' %
+                              (name, path.relative_to(ROOT), i + 1, a, b))
+    return None
+
+
+# ---------------------------------------------------------------- checks
+
+PROGRAMS = [
+    ('ttt8086.com', 'hand-written 8086 assembly'),
+    ('ttt.exe', 'Microsoft C'),
+    ('tttmsc3.exe', 'Microsoft C 3'),
+    ('ttt_qp.exe', 'QuickPascal'),
+    ('ttt_tp70.exe', 'Turbo Pascal 7'),
+    ('tp100.com', 'compiled BASIC'),
+]
+
+
+def check_programs(update, work):
+    notes = []
+    for name, _ in PROGRAMS:
+        target = 'P' + Path(name).suffix.upper()
+        shutil.copy(ROOT / name, work / target)
+        rc, out = ntvdm(['-x', target], work)
+        (work / target).unlink()
+        if rc != 0:
+            raise Failure('%s exited with %d:\n%s' % (name, rc, out[-500:]))
+        n = baseline('program_' + Path(name).stem, stable(out), update)
+        if n:
+            notes.append(name + ': ' + n)
+    return '%d programs' % len(PROGRAMS) + ('; ' + '; '.join(notes) if notes else '')
+
+
+BUILDS = [
+    ('tc2', 'e.c', 'E.C', [['-e:path=..\\TC2', '../TC2/tcc', '-I..\\TC2\\INCLUDE', '-L..\\TC2\\LIB', 'E.C']], 'E.EXE'),
+    ('msc5', 'SIEVE.C', 'SIEVE.C', [['-h', '-e:path=..\\MSC_V5', '../MSC_V5/cl', '/Ox', '/AS', '-I', '..\\MSC_V5\\INC',
+                                     'SIEVE.C', '/link', '..\\MSC_V5\\LIB\\slibce']], 'SIEVE.EXE'),
+    ('tp7', 'TAP.PAS', 'TAP.PAS', [['-r:..', '../TP_70/BIN/TPC', 'TAP.PAS']], 'TAP.EXE'),
+    ('tasm', 'delay.asm', 'DELAY.ASM', [['../TASM/TASM', 'DELAY.ASM', '/O'], ['../TASM/TLINK', 'DELAY.OBJ']], 'DELAY.EXE'),
+]
+
+
+def check_build(update, work):
+    # Builds run in a folder inside the repo so the compilers' relative paths match tests/r_*.sh.
+    notes = []
+    for name, source, dos_name, commands, exe in BUILDS:
+        folder = Path(tempfile.mkdtemp(prefix='.smoke_', dir=ROOT))
+        try:
+            shutil.copy(TESTS / source, folder / dos_name)
+            for cmd in commands:
+                rc, out = ntvdm(cmd, folder, timeout=120)
+                if rc != 0:
+                    raise Failure('%s: %s exited with %d:\n%s' % (name, cmd[-1], rc, out[-800:]))
+            if not (folder / exe).exists():
+                raise Failure('%s: %s was not built:\n%s' % (name, exe, out[-800:]))
+            rc, out = ntvdm(['-x', exe], folder)
+            if rc != 0:
+                raise Failure('%s: %s exited with %d:\n%s' % (name, exe, rc, out[-500:]))
+            n = baseline('build_' + name, stable(out), update)
+            if n:
+                notes.append(name + ': ' + n)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    return ', '.join(b[0] for b in BUILDS) + ('; ' + '; '.join(notes) if notes else '')
+
+
+def python_check(args, timeout=300):
+    r = subprocess.run([sys.executable, *args], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, timeout=timeout, env=dict(os.environ, NTVDM=str(EMU)))
+    out = r.stdout.decode(errors='replace')
+    if r.returncode != 0:
+        raise Failure('%s failed:\n%s' % (' '.join(args), out[-1500:]))
+    return out
+
+
+def check_x87(update, work):
+    out = python_check(['tests/test_8087.py', 'CoprocessorTests', 'TimingTests'])
+    ran = re.search(r'Ran (\d+) tests', out)
+    vec = python_check(['test87/run87.py', '--sample', '10'])
+    total = re.search(r'total\s+(\d+) tests\s+(\d+) failed\s+(\d+) known', vec)
+    return '%s unit tests; %s vectors, %s known failures' % (ran and ran.group(1), total and total.group(1),
+                                                            total and total.group(3))
+
+
+def check_dos(update, work):
+    counts = []
+    for script in ('tests/test_dos_handles.py', 'tests/test_timer_registers.py'):
+        out = python_check([script])
+        m = re.search(r'Ran (\d+) tests', out)
+        counts.append(m.group(1) if m else '?')
+    return '%s + %s unit tests' % tuple(counts)
+
+
+def check_cpu(update, work):
+    binary = ROOT / 'test86' / ('test86.exe' if os.name == 'nt' else 'test86')
+    if not binary.exists():
+        return 'SKIP: test86/test86 not built (see test86/ms.sh)'
+    files = sorted((ROOT / 'test86' / 'edge_cases').glob('*.json'))
+    for f in files:
+        r = subprocess.run([str(binary), str(f)], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=60)
+        if r.returncode != 0:
+            raise Failure('test86 %s failed:\n%s' % (f.name, r.stdout.decode(errors='replace')[-800:]))
+    return '%d edge-case files' % len(files)
+
+
+DISASM_HARNESS = r'''
+#include <djl_os.hxx>
+#include <stdio.h>
+#include <string.h>
+#include <assert.h>
+#include <djltrace.hxx>
+#include <djl8086d.hxx>
+CDJLTrace tracer;
+int main()
+{
+    CDisassemble8086 d;
+    for ( int op = 0; op < 256; op++ )
+        for ( int m = 0; m < 256; m++ )
+        {
+            uint8_t code[ 8 ] = { (uint8_t) op, (uint8_t) m, 0x34, 0x12, 0x78, 0x56, 0x90, 0x90 };
+            d.ClearLastIP();
+            const char * p = d.Disassemble( code );
+            printf( "%02x %02x %d %s\n", op, m, d.BytesConsumed(), p );
+        }
+    return 0;
+}
+'''
+
+
+def check_disasm(update, work):
+    cxx = os.environ.get('CXX') or shutil.which('c++') or shutil.which('g++') or shutil.which('clang++')
+    if not cxx:
+        return 'SKIP: no C++ compiler'
+    (work / 'dis.cxx').write_text(DISASM_HARNESS)
+    exe = work / 'dis'
+    r = subprocess.run([cxx, '-std=c++17', '-O1', '-I', str(ROOT), str(work / 'dis.cxx'), '-o', str(exe)],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode != 0:
+        raise Failure('disassembler harness did not compile:\n' + r.stdout.decode(errors='replace')[-1500:])
+    text = subprocess.run([str(exe)], stdout=subprocess.PIPE, check=True).stdout.decode()
+    path = BASE / 'disasm.txt.gz'
+    if update or not path.exists():
+        BASE.mkdir(exist_ok=True)
+        with gzip.open(path, 'wt') as f:
+            f.write(text)
+        return '65536 encodings; baseline written'
+    with gzip.open(path, 'rt') as f:
+        want = f.read()
+    if want != text:
+        diffs = [(a, b) for a, b in zip(want.split('\n'), text.split('\n')) if a != b]
+        raise Failure('%d encodings disassemble differently, e.g.\n      want: %s\n      got:  %s' %
+                      (len(diffs), diffs[0][0], diffs[0][1]))
+    return '65536 encodings'
+
+
+CHECKS = [('programs', check_programs), ('build', check_build), ('x87', check_x87), ('dos', check_dos),
+          ('cpu', check_cpu), ('disasm', check_disasm)]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('-k', action='append', default=[], help='run only checks whose name contains this')
+    ap.add_argument('--update', action='store_true', help='rewrite baselines')
+    args = ap.parse_args()
+
+    if not EMU.exists():
+        sys.exit('ntvdm not found at %s: build it first (m.sh, mmac.sh or m.bat), or set NTVDM' % EMU)
+
+    failed = 0
+    start = time.time()
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, fn in CHECKS:
+            if args.k and not any(k in name for k in args.k):
+                continue
+            t = time.time()
+            work = Path(tmp) / name
+            work.mkdir()
+            try:
+                detail = fn(args.update, work)
+                status = 'SKIP' if detail.startswith('SKIP') else 'PASS'
+                print('%s  %-9s %5.1fs  %s' % (status, name, time.time() - t, detail.replace('SKIP: ', '')))
+            except (Failure, subprocess.TimeoutExpired, OSError) as e:
+                failed += 1
+                print('FAIL  %-9s %5.1fs  %s' % (name, time.time() - t, e))
+            sys.stdout.flush()
+    print('%s in %.1fs' % ('FAILED: %d check(s)' % failed if failed else 'all passed', time.time() - start))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == '__main__':
+    main()
