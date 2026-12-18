@@ -133,8 +133,9 @@ with initial and expected coprocessor state. See [test87/README.md](test87/READM
 After building, `python3 tests/smoke.py` checks the main areas in a few
 seconds: sample programs in the repo, building with MSC 1, MSC 3 and
 TASM from the repo, the 8087 tests and a sample of the x87 vectors, DOS file
-handles and timers, test86's edge cases (when `test86/test86` is built) and
-the disassembler. `--update` rewrites its baselines in `tests/smoke_baseline`.
+handles and timers, test86 (its edge cases, plus the SingleStepTests corpus
+when it has been converted; skipped if `test86/test86` isn't built) and the
+disassembler. `--update` rewrites its baselines in `tests/smoke_baseline`.
 
 ### Applications Tested
 

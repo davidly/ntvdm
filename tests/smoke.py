@@ -9,10 +9,11 @@ Checks:
   build      compile, link and run with MSC 1, MSC 3 and TASM from this repo
   x87        tests/test_8087.py (without the dos_compilers tests) and a sample of the test87 vectors
   dos        tests/test_dos_handles.py and tests/test_timer_registers.py
-  cpu        test86 edge cases, when test86/test86 has been built (test86/ms.sh)
+  cpu        test86/runall.py: the edge cases, plus the SingleStepTests corpus when it has been
+             converted into test86/tests; skipped if test86/test86 hasn't been built (test86/ms.sh)
   disasm     the instruction disassembler against a golden listing, when a C++ compiler is available
 
-More thorough: test86 (full CPU suite), test87/run87.py (all x87 vectors), tests/runall.sh
+More thorough: test87/run87.py (all x87 vectors), tests/runall.sh
 (every compiler suite), and perfrun.sh in the sibling dos_compilers repo.
 """
 import argparse
@@ -201,13 +202,13 @@ def check_cpu(update, work):
     binary = ROOT / 'test86' / ('test86.exe' if os.name == 'nt' else 'test86')
     if not binary.exists():
         return 'SKIP: test86/test86 not built (see test86/ms.sh)'
-    files = sorted((ROOT / 'test86' / 'edge_cases').glob('*.json'))
-    for f in files:
-        r = subprocess.run([str(binary), str(f)], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, timeout=60)
-        if r.returncode != 0:
-            raise Failure('test86 %s failed:\n%s' % (f.name, r.stdout.decode(errors='replace')[-800:]))
-    return '%d edge-case files' % len(files)
+    # runall.py runs test86/tests (the checked-in files, plus the converted SingleStepTests corpus
+    # when it is present) and test86/edge_cases.
+    out = python_check(['test86/runall.py'])
+    m = re.search(r'(\d+) files, (\d+) passed', out)
+    corpus = (ROOT / 'test86' / 'tests' / '00.json').exists()
+    return '%s files%s' % (m.group(1) if m else '?', '' if corpus else
+                           ' (no SingleStepTests corpus; see test86/convert_singlesteptests.py)')
 
 
 DISASM_HARNESS = r'''
