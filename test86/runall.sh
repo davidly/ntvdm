@@ -16,7 +16,7 @@
 set -u
 cd "$(dirname "$0")"
 
-nproc_count=$(nproc)
+nproc_count=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)
 outdir=$(mktemp -d)
 trap 'rm -rf "$outdir"' EXIT
 
