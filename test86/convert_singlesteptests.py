@@ -12,26 +12,25 @@ separately; this script does the conversion.
 
 The original source of this data is Tom Harte's ProcessorTests project
 (github.com/TomHarte/ProcessorTests -- now archived, redirects to
-github.com/SingleStepTests/ProcessorTests), later split into per-CPU repos
-under the SingleStepTests GitHub organization. The V1 8088 test set used
-here was generated with Folkert van Heusden's assistance. Its current,
-actively-maintained standalone home is:
+github.com/SingleStepTests/ProcessorTests). The V1 8088 test set used here
+was generated with Folkert van Heusden's assistance and is in that repo's
+8088/v1 folder (325 gzipped files, about 850 MB).
 
-    https://github.com/SingleStepTests/8088   (the `v1` folder)
-
-V2, in the same repo, is a different and INCOMPATIBLE format (produced later
-with different hardware, a sparse per-cycle bus-activity encoding, etc.) --
-this script and test86.cxx's parser only understand v1.
+https://github.com/SingleStepTests/8088 now holds only V2, a different and
+INCOMPATIBLE format (produced later with different hardware, a sparse
+per-cycle bus-activity encoding, etc.) -- this script and test86.cxx's
+parser only understand V1.
 
 What needs to change
 ---------------------
-The upstream v1 files are gzipped and use a *sparse* diff format: `final`
-only lists registers/memory that actually changed, plus a `hash`/`idx` pair
-per test. test86.cxx's hand-rolled parser (see run_test() in test86.cxx)
-expects a *complete* snapshot instead: `final.regs` must list every
-register (unchanged ones repeated from `initial.regs`) and `final.ram` must
-list every address `initial.ram` touched (unchanged ones repeated). It also
-looks for a `test_hash` field, not `hash`/`idx`.
+test86.cxx's hand-rolled parser (see run_test() in test86.cxx) expects a
+*complete* snapshot: `final.regs` must list every register (unchanged ones
+repeated from `initial.regs`), `final.ram` must list every address
+`initial.ram` touched (unchanged ones repeated), and each test needs a
+`test_hash` field. The ProcessorTests copy of V1 is already in that form.
+Some copies of V1 use a *sparse* diff format instead, where `final` lists
+only what changed and each test has a `hash`/`idx` pair; this script fills
+those in.
 
 This also drops the upstream `cycles` bus-activity trace (never read by
 test86.cxx) to keep the converted files far smaller and faster to produce --
@@ -40,12 +39,14 @@ with it, the 10,000-tests-per-opcode files run tens of megabytes each. Pass
 
 Usage
 -----
-    python3 convert_singlesteptests.py <v1-checkout-dir> [output-dir]
+    git clone --depth 1 --filter=blob:none --sparse https://github.com/SingleStepTests/ProcessorTests
+    git -C ProcessorTests sparse-checkout set 8088/v1
+    python3 convert_singlesteptests.py ProcessorTests/8088/v1 --split
 
-<v1-checkout-dir> should contain the upstream *.json.gz (or already
-decompressed *.json) files directly -- i.e. point it at the `v1` folder from
-a clone of https://github.com/SingleStepTests/8088. output-dir defaults to
-`tests` next to this script.
+    python3 convert_singlesteptests.py <v1-dir> [output-dir] [--split] [--keep-cycles]
+
+<v1-dir> should contain the upstream *.json.gz (or already decompressed
+*.json) files directly. output-dir defaults to `tests` next to this script.
 
 Every converted opcode file is written flat into output-dir; this repo's
 own split into tests/undocumented/ (see UNDOCUMENTED_OPCODES below) is
@@ -104,7 +105,7 @@ def expand_test(test, keep_cycles):
         # ever printed in failure/log messages -- so a fresh hash derived
         # from the upstream one is fine; it doesn't need to match upstream's
         # own sha1 "hash" byte-for-byte.
-        "test_hash": hashlib.sha256(test["hash"].encode()).hexdigest(),
+        "test_hash": test.get("test_hash") or hashlib.sha256(test["hash"].encode()).hexdigest(),
     }
     return out
 

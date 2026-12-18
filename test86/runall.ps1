@@ -27,10 +27,9 @@ files (0 if all passed).
   converted separately. That corpus originates from Tom Harte's
   ProcessorTests project (github.com/TomHarte/ProcessorTests, now archived,
   redirects to github.com/SingleStepTests/ProcessorTests), generated with
-  Folkert van Heusden's assistance; its current, actively-maintained
-  standalone home is github.com/SingleStepTests/8088, the `v1` folder
-  specifically (NOT `v2`, which is a different, incompatible format from
-  newer/different hardware). See convert_singlesteptests.py in this
+  Folkert van Heusden's assistance. Use that repo's 8088/v1 folder;
+  github.com/SingleStepTests/8088 now has only v2, a different,
+  incompatible format from newer/different hardware. See convert_singlesteptests.py in this
   directory for the exact conversion required and a clone-to-running-tests
   example.
 #>
