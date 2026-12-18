@@ -130,8 +130,8 @@ with initial and expected coprocessor state. See [test87/README.md](test87/READM
 
 ### Smoke test
 
-After building, `python3 tests/smoke.py` checks the main areas in a few
-seconds: sample programs in the repo, building with MSC 1, MSC 3 and
+After building, `./smoke.sh` (Windows: `smoke.bat`), which runs
+`python3 tests/smoke.py`, checks the main areas in a few seconds: sample programs in the repo, building with MSC 1, MSC 3 and
 TASM from the repo, the 8087 tests and a sample of the x87 vectors, DOS file
 handles and timers, test86 (its edge cases, plus the SingleStepTests corpus
 when it has been converted; skipped if `test86/test86` isn't built) and the
@@ -334,15 +334,8 @@ The following packages are required to build the emulator.
 
 #### Compiling
 
-Release
-```
-g++ -ggdb -Ofast -D NDEBUG -I . ntvdm.cxx i8086.cxx -o ntvdm -fopenmp
-```
-Debug 
-```
-g++ -ggdb -Og -D DEBUG -I . ntvdm.cxx i8086.cxx -o ntvdm -fopenmp
-
-```
+On Linux and MacOS, build with `./mr.sh` (release) or `./m.sh` (debug). They
+link statically with g++ on Linux; on MacOS, where g++ is clang, they don't.
 #### Usage
 
 To display the command line options:

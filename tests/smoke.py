@@ -273,7 +273,7 @@ def main():
     args = ap.parse_args()
 
     if not EMU.exists():
-        sys.exit('ntvdm not found at %s: build it first (m.sh, mmac.sh or m.bat), or set NTVDM' % EMU)
+        sys.exit('ntvdm not found at %s: build it first (m.sh or m.bat), or set NTVDM' % EMU)
 
     failed = 0
     start = time.time()
