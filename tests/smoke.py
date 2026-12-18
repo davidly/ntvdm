@@ -7,8 +7,6 @@
 Checks:
   programs   prebuilt sample programs in this repo (Turbo Pascal 3, MSC 1), output compared to baselines
   build      compile, link and run with MSC 1, MSC 3 and TASM from this repo
-             Both also run extra programs and toolchains (Turbo C 2, MSC 5, Turbo Pascal 7, QuickPascal...)
-             when they have been copied into the repo root; those are listed as skipped otherwise.
   x87        tests/test_8087.py (without the dos_compilers tests) and a sample of the test87 vectors
   dos        tests/test_dos_handles.py and tests/test_timer_registers.py
   cpu        test86 edge cases, when test86/test86 has been built (test86/ms.sh)
@@ -71,36 +69,26 @@ def baseline(name, text, update):
 
 # ---------------------------------------------------------------- checks
 
-# (path relative to the repo root, what built it, required). Optional programs are not in the repo;
-# they run when someone has copied them into the repo root.
+# (path relative to the repo root, what built it).
 PROGRAMS = [
-    ('turbo3dos/ttt.COM', 'Turbo Pascal 3', True),
-    ('turbo3dos/hello.COM', 'Turbo Pascal 3', True),
-    ('msc_v1/SIEVE.EXE', 'Microsoft C 1 (Lattice)', True),
-    ('msc_v1/CC.EXE', 'Microsoft C 1 (Lattice)', True),
-    ('ttt8086.com', 'hand-written 8086 assembly', False),
-    ('ttt.exe', 'Microsoft C', False),
-    ('tttmsc3.exe', 'Microsoft C 3', False),
-    ('ttt_qp.exe', 'QuickPascal', False),
-    ('ttt_tp70.exe', 'Turbo Pascal 7', False),
-    ('tp100.com', 'compiled BASIC', False),
+    ('turbo3dos/ttt.COM', 'Turbo Pascal 3'),
+    ('turbo3dos/hello.COM', 'Turbo Pascal 3'),
+    ('msc_v1/SIEVE.EXE', 'Microsoft C 1 (Lattice)'),
+    ('msc_v1/CC.EXE', 'Microsoft C 1 (Lattice)'),
 ]
 
 
 def baseline_name(path):
-    # Repo programs are named by folder and file (several are called ttt); optional ones keep their old names.
+    # Named by folder and file, since several programs are called ttt.
     p = Path(path)
-    return (p.parent.name + '_' + p.stem if p.parent.name else p.stem).lower()
+    return (p.parent.name + '_' + p.stem).lower()
 
 
 def check_programs(update, work):
-    notes, ran, skipped = [], 0, []
-    for name, _, required in PROGRAMS:
+    notes, ran = [], 0
+    for name, _ in PROGRAMS:
         if not (ROOT / name).exists():
-            if required:
-                raise Failure('%s is missing from the repo' % name)
-            skipped.append(Path(name).stem)
-            continue
+            raise Failure('%s is missing from the repo' % name)
         target = 'P' + Path(name).suffix.upper()
         shutil.copy(ROOT / name, work / target)
         rc, out = ntvdm(['-x', target], work)
@@ -111,31 +99,21 @@ def check_programs(update, work):
         n = baseline('program_' + baseline_name(name), stable(out), update)
         if n:
             notes.append(name + ': ' + n)
-    return '%d programs' % ran + ('; skipped (not present): ' + ', '.join(skipped) if skipped else '') + \
-        ('; ' + '; '.join(notes) if notes else '')
+    return '%d programs' % ran + ('; ' + '; '.join(notes) if notes else '')
 
 
-# (name, files to copy into the build folder as (repo path, DOS name), commands, exe, required).
+# (name, files to copy into the build folder as (repo path, DOS name), commands, exe).
 # Builds run in a folder in the repo root, so ..\ reaches the toolchains.
 MSC3 = '..\\msc_v3\\'
 BUILDS = [
     ('msc1', [('msc_v1/ttt.c', 'TTT.C'), ('msc_v1/STDIO.H', 'STDIO.H'), ('msc_v1/CTYPE.H', 'CTYPE.H'),
               ('msc_v1/C.OBJ', 'C.OBJ'), ('msc_v1/MC.LIB', 'MC.LIB')],
-     [['../msc_v1/MC1', 'TTT'], ['../msc_v1/MC2', 'TTT'], ['../msc_v1/LINK', 'TTT+C,TTT,TTT.MAP,MC;']], 'TTT.EXE', True),
+     [['../msc_v1/MC1', 'TTT'], ['../msc_v1/MC2', 'TTT'], ['../msc_v1/LINK', 'TTT+C,TTT,TTT.MAP,MC;']], 'TTT.EXE'),
     ('msc3', [('msc_v3/ttt.c', 'TTT.C')],
      [['-e:path=..\\msc_v3', '../msc_v3/CL', '/Ox', '/AS', '/Gs', '/Ze', '-I', MSC3 + 'inc', '-c', 'TTT.C'],
-      ['../msc_v3/LINK', 'TTT,TTT,TTT,%slib\\slibfp+%slib\\slibc+%slib\\em;' % (MSC3, MSC3, MSC3)]], 'TTT.EXE', True),
+      ['../msc_v3/LINK', 'TTT,TTT,TTT,%slib\\slibfp+%slib\\slibc+%slib\\em;' % (MSC3, MSC3, MSC3)]], 'TTT.EXE'),
     ('tasm', [('tests/smoke.asm', 'SMOKE.ASM')],
-     [['../tasm/Tasm', 'SMOKE.ASM'], ['../tasm/Tlink', 'SMOKE.OBJ']], 'SMOKE.EXE', True),
-    # Optional: these toolchains and sources are not in the repo.
-    ('tc2', [('tests/e.c', 'E.C'), ('TC2', None)],
-     [['-e:path=..\\TC2', '../TC2/tcc', '-I..\\TC2\\INCLUDE', '-L..\\TC2\\LIB', 'E.C']], 'E.EXE', False),
-    ('msc5', [('tests/SIEVE.C', 'SIEVE.C'), ('MSC_V5', None)],
-     [['-h', '-e:path=..\\MSC_V5', '../MSC_V5/cl', '/Ox', '/AS', '-I', '..\\MSC_V5\\INC',
-       'SIEVE.C', '/link', '..\\MSC_V5\\LIB\\slibce']], 'SIEVE.EXE', False),
-    ('tp7', [('tests/TAP.PAS', 'TAP.PAS'), ('TP_70', None)], [['-r:..', '../TP_70/BIN/TPC', 'TAP.PAS']], 'TAP.EXE', False),
-    ('tasm_delay', [('tests/delay.asm', 'DELAY.ASM'), ('TASM', None)],
-     [['../TASM/TASM', 'DELAY.ASM', '/O'], ['../TASM/TLINK', 'DELAY.OBJ']], 'DELAY.EXE', False),
+     [['../tasm/Tasm', 'SMOKE.ASM'], ['../tasm/Tlink', 'SMOKE.OBJ']], 'SMOKE.EXE'),
 ]
 
 
@@ -148,19 +126,15 @@ def find_exe(folder, exe):
 
 
 def check_build(update, work):
-    notes, ran, skipped = [], [], []
-    for name, files, commands, exe, required in BUILDS:
+    notes, ran = [], []
+    for name, files, commands, exe in BUILDS:
         missing = [src for src, _ in files if not (ROOT / src).exists()]
         if missing:
-            if required:
-                raise Failure('%s: %s missing from the repo' % (name, ', '.join(missing)))
-            skipped.append(name)
-            continue
+            raise Failure('%s: %s missing from the repo' % (name, ', '.join(missing)))
         folder = Path(tempfile.mkdtemp(prefix='.smoke_', dir=ROOT))
         try:
             for src, dos_name in files:
-                if dos_name:
-                    shutil.copy(ROOT / src, folder / dos_name)
+                shutil.copy(ROOT / src, folder / dos_name)
             for cmd in commands:
                 rc, out = ntvdm(cmd, folder, timeout=120)
                 if rc != 0:
@@ -177,8 +151,7 @@ def check_build(update, work):
                 notes.append(name + ': ' + n)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
-    return ', '.join(ran) + ('; skipped (not present): ' + ', '.join(skipped) if skipped else '') + \
-        ('; ' + '; '.join(notes) if notes else '')
+    return ', '.join(ran) + ('; ' + '; '.join(notes) if notes else '')
 
 
 def python_check(args, timeout=300):

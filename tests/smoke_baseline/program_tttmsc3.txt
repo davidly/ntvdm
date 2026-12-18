@@ -1,3 +1,0 @@
-move count:      649300
-iteration count: 100
-method:          function pointers

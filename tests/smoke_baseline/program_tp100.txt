@@ -1,3 +1,0 @@
-running basic
-final move count 6493
-done running basic

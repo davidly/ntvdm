@@ -1,2 +1,0 @@
-moves: 6493
-iterations: 10
