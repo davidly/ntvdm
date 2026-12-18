@@ -103,18 +103,34 @@ def check_programs(update, work):
 
 
 # (name, files to copy into the build folder as (repo path, DOS name), commands, exe).
-# Builds run in a folder in the repo root, so ..\ reaches the toolchains.
-MSC3 = '..\\msc_v3\\'
+# The tools are copied into the build folder with uppercase names, because -u uppercases every
+# DOS path, and on case-sensitive hosts the repo's lowercase folder names would not be found.
+# A repo path that is a folder is copied with all of its names uppercased.
 BUILDS = [
-    ('msc1', [('msc_v1/ttt.c', 'TTT.C'), ('msc_v1/STDIO.H', 'STDIO.H'), ('msc_v1/CTYPE.H', 'CTYPE.H'),
+    ('msc1', [('msc_v1/MC1.EXE', 'MC1.EXE'), ('msc_v1/MC2.EXE', 'MC2.EXE'), ('msc_v1/LINK.EXE', 'LINK.EXE'),
+              ('msc_v1/ttt.c', 'TTT.C'), ('msc_v1/STDIO.H', 'STDIO.H'), ('msc_v1/CTYPE.H', 'CTYPE.H'),
               ('msc_v1/C.OBJ', 'C.OBJ'), ('msc_v1/MC.LIB', 'MC.LIB')],
-     [['../msc_v1/MC1', 'TTT'], ['../msc_v1/MC2', 'TTT'], ['../msc_v1/LINK', 'TTT+C,TTT,TTT.MAP,MC;']], 'TTT.EXE'),
-    ('msc3', [('msc_v3/ttt.c', 'TTT.C')],
-     [['-e:path=..\\msc_v3', '../msc_v3/CL', '/Ox', '/AS', '/Gs', '/Ze', '-I', MSC3 + 'inc', '-c', 'TTT.C'],
-      ['../msc_v3/LINK', 'TTT,TTT,TTT,%slib\\slibfp+%slib\\slibc+%slib\\em;' % (MSC3, MSC3, MSC3)]], 'TTT.EXE'),
-    ('tasm', [('tests/smoke.asm', 'SMOKE.ASM')],
-     [['../tasm/Tasm', 'SMOKE.ASM'], ['../tasm/Tlink', 'SMOKE.OBJ']], 'SMOKE.EXE'),
+     [['MC1', 'TTT'], ['MC2', 'TTT'], ['LINK', 'TTT+C,TTT,TTT.MAP,MC;']], 'TTT.EXE'),
+    ('msc3', [('msc_v3/CL.EXE', 'CL.EXE'), ('msc_v3/P0.EXE', 'P0.EXE'), ('msc_v3/P1.EXE', 'P1.EXE'),
+              ('msc_v3/P2.EXE', 'P2.EXE'), ('msc_v3/P3.EXE', 'P3.EXE'), ('msc_v3/LINK.EXE', 'LINK.EXE'),
+              ('msc_v3/inc', 'INC'), ('msc_v3/lib/SLIBFP.LIB', 'LIB/SLIBFP.LIB'),
+              ('msc_v3/lib/SLIBC.LIB', 'LIB/SLIBC.LIB'), ('msc_v3/lib/EM.LIB', 'LIB/EM.LIB'),
+              ('msc_v3/ttt.c', 'TTT.C')],
+     [['CL', '/Ox', '/AS', '/Gs', '/Ze', '-I', 'INC', '-c', 'TTT.C'],
+      ['LINK', 'TTT,TTT,TTT,LIB\\SLIBFP+LIB\\SLIBC+LIB\\EM;']], 'TTT.EXE'),
+    ('tasm', [('tasm/Tasm.exe', 'TASM.EXE'), ('tasm/Tlink.exe', 'TLINK.EXE'), ('tests/smoke.asm', 'SMOKE.ASM')],
+     [['TASM', 'SMOKE.ASM'], ['TLINK', 'SMOKE.OBJ']], 'SMOKE.EXE'),
 ]
+
+
+def copy_upper(src, dest):
+    if src.is_dir():
+        dest.mkdir(parents=True)
+        for f in src.iterdir():
+            copy_upper(f, dest / f.name.upper())
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(src, dest)
 
 
 def find_exe(folder, exe):
@@ -134,7 +150,7 @@ def check_build(update, work):
         folder = Path(tempfile.mkdtemp(prefix='.smoke_', dir=ROOT))
         try:
             for src, dos_name in files:
-                shutil.copy(ROOT / src, folder / dos_name)
+                copy_upper(ROOT / src, folder / dos_name)
             for cmd in commands:
                 rc, out = ntvdm(cmd, folder, timeout=120)
                 if rc != 0:
