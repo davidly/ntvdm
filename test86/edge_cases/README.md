@@ -10,7 +10,9 @@ The tests here are the opposite: each one is hand-derived by reading the
 emulator source (`i8086.cxx`/`i8086.hxx`) and picking initial state to hit
 one specific branch or documented quirk. Run them with:
 
-    pwsh ../runall.ps1 -TestDir edge_cases
+    python3 ../runall.py edge_cases
+
+(`runall.py` with no arguments runs these along with the full corpus.)
 
 Regenerate all of them from the reference model with:
 

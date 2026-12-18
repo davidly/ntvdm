@@ -51,7 +51,7 @@ Usage
 Every converted opcode file is written flat into output-dir; this repo's
 own split into tests/undocumented/ (see UNDOCUMENTED_OPCODES below) is
 purely this project's own organizational choice for readability, not an
-upstream distinction -- runall.sh/runall.ps1 glob both tests/*.json and
+upstream distinction -- runall.py globs both tests/*.json and
 tests/undocumented/*.json, so a single flat directory works identically as
 far as the test runner is concerned. Pass --split to reproduce the same
 split this repo uses.
