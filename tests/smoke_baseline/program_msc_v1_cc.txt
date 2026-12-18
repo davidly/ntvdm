@@ -1,0 +1,2 @@
+move count: 649300
+for 100 iterations

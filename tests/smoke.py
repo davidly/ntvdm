@@ -5,8 +5,10 @@
     python3 tests/smoke.py --update   # rewrite the baselines after an intended change
 
 Checks:
-  programs   prebuilt sample programs from several compilers, output compared to baselines
-  build      compile, link and run with Turbo C 2, MSC 5, Turbo Pascal 7 and TASM from this repo
+  programs   prebuilt sample programs in this repo (Turbo Pascal 3, MSC 1), output compared to baselines
+  build      compile, link and run with MSC 1, MSC 3 and TASM from this repo
+             Both also run extra programs and toolchains (Turbo C 2, MSC 5, Turbo Pascal 7, QuickPascal...)
+             when they have been copied into the repo root; those are listed as skipped otherwise.
   x87        tests/test_8087.py (without the dos_compilers tests) and a sample of the test87 vectors
   dos        tests/test_dos_handles.py and tests/test_timer_registers.py
   cpu        test86 edge cases, when test86/test86 has been built (test86/ms.sh)
@@ -69,62 +71,114 @@ def baseline(name, text, update):
 
 # ---------------------------------------------------------------- checks
 
+# (path relative to the repo root, what built it, required). Optional programs are not in the repo;
+# they run when someone has copied them into the repo root.
 PROGRAMS = [
-    ('ttt8086.com', 'hand-written 8086 assembly'),
-    ('ttt.exe', 'Microsoft C'),
-    ('tttmsc3.exe', 'Microsoft C 3'),
-    ('ttt_qp.exe', 'QuickPascal'),
-    ('ttt_tp70.exe', 'Turbo Pascal 7'),
-    ('tp100.com', 'compiled BASIC'),
+    ('turbo3dos/ttt.COM', 'Turbo Pascal 3', True),
+    ('turbo3dos/hello.COM', 'Turbo Pascal 3', True),
+    ('msc_v1/SIEVE.EXE', 'Microsoft C 1 (Lattice)', True),
+    ('msc_v1/CC.EXE', 'Microsoft C 1 (Lattice)', True),
+    ('ttt8086.com', 'hand-written 8086 assembly', False),
+    ('ttt.exe', 'Microsoft C', False),
+    ('tttmsc3.exe', 'Microsoft C 3', False),
+    ('ttt_qp.exe', 'QuickPascal', False),
+    ('ttt_tp70.exe', 'Turbo Pascal 7', False),
+    ('tp100.com', 'compiled BASIC', False),
 ]
 
 
+def baseline_name(path):
+    # Repo programs are named by folder and file (several are called ttt); optional ones keep their old names.
+    p = Path(path)
+    return (p.parent.name + '_' + p.stem if p.parent.name else p.stem).lower()
+
+
 def check_programs(update, work):
-    notes = []
-    for name, _ in PROGRAMS:
+    notes, ran, skipped = [], 0, []
+    for name, _, required in PROGRAMS:
+        if not (ROOT / name).exists():
+            if required:
+                raise Failure('%s is missing from the repo' % name)
+            skipped.append(Path(name).stem)
+            continue
         target = 'P' + Path(name).suffix.upper()
         shutil.copy(ROOT / name, work / target)
         rc, out = ntvdm(['-x', target], work)
         (work / target).unlink()
         if rc != 0:
             raise Failure('%s exited with %d:\n%s' % (name, rc, out[-500:]))
-        n = baseline('program_' + Path(name).stem, stable(out), update)
+        ran += 1
+        n = baseline('program_' + baseline_name(name), stable(out), update)
         if n:
             notes.append(name + ': ' + n)
-    return '%d programs' % len(PROGRAMS) + ('; ' + '; '.join(notes) if notes else '')
+    return '%d programs' % ran + ('; skipped (not present): ' + ', '.join(skipped) if skipped else '') + \
+        ('; ' + '; '.join(notes) if notes else '')
 
 
+# (name, files to copy into the build folder as (repo path, DOS name), commands, exe, required).
+# Builds run in a folder in the repo root, so ..\ reaches the toolchains.
+MSC3 = '..\\msc_v3\\'
 BUILDS = [
-    ('tc2', 'e.c', 'E.C', [['-e:path=..\\TC2', '../TC2/tcc', '-I..\\TC2\\INCLUDE', '-L..\\TC2\\LIB', 'E.C']], 'E.EXE'),
-    ('msc5', 'SIEVE.C', 'SIEVE.C', [['-h', '-e:path=..\\MSC_V5', '../MSC_V5/cl', '/Ox', '/AS', '-I', '..\\MSC_V5\\INC',
-                                     'SIEVE.C', '/link', '..\\MSC_V5\\LIB\\slibce']], 'SIEVE.EXE'),
-    ('tp7', 'TAP.PAS', 'TAP.PAS', [['-r:..', '../TP_70/BIN/TPC', 'TAP.PAS']], 'TAP.EXE'),
-    ('tasm', 'delay.asm', 'DELAY.ASM', [['../TASM/TASM', 'DELAY.ASM', '/O'], ['../TASM/TLINK', 'DELAY.OBJ']], 'DELAY.EXE'),
+    ('msc1', [('msc_v1/ttt.c', 'TTT.C'), ('msc_v1/STDIO.H', 'STDIO.H'), ('msc_v1/CTYPE.H', 'CTYPE.H'),
+              ('msc_v1/C.OBJ', 'C.OBJ'), ('msc_v1/MC.LIB', 'MC.LIB')],
+     [['../msc_v1/MC1', 'TTT'], ['../msc_v1/MC2', 'TTT'], ['../msc_v1/LINK', 'TTT+C,TTT,TTT.MAP,MC;']], 'TTT.EXE', True),
+    ('msc3', [('msc_v3/ttt.c', 'TTT.C')],
+     [['-e:path=..\\msc_v3', '../msc_v3/CL', '/Ox', '/AS', '/Gs', '/Ze', '-I', MSC3 + 'inc', '-c', 'TTT.C'],
+      ['../msc_v3/LINK', 'TTT,TTT,TTT,%slib\\slibfp+%slib\\slibc+%slib\\em;' % (MSC3, MSC3, MSC3)]], 'TTT.EXE', True),
+    ('tasm', [('tests/smoke.asm', 'SMOKE.ASM')],
+     [['../tasm/Tasm', 'SMOKE.ASM'], ['../tasm/Tlink', 'SMOKE.OBJ']], 'SMOKE.EXE', True),
+    # Optional: these toolchains and sources are not in the repo.
+    ('tc2', [('tests/e.c', 'E.C'), ('TC2', None)],
+     [['-e:path=..\\TC2', '../TC2/tcc', '-I..\\TC2\\INCLUDE', '-L..\\TC2\\LIB', 'E.C']], 'E.EXE', False),
+    ('msc5', [('tests/SIEVE.C', 'SIEVE.C'), ('MSC_V5', None)],
+     [['-h', '-e:path=..\\MSC_V5', '../MSC_V5/cl', '/Ox', '/AS', '-I', '..\\MSC_V5\\INC',
+       'SIEVE.C', '/link', '..\\MSC_V5\\LIB\\slibce']], 'SIEVE.EXE', False),
+    ('tp7', [('tests/TAP.PAS', 'TAP.PAS'), ('TP_70', None)], [['-r:..', '../TP_70/BIN/TPC', 'TAP.PAS']], 'TAP.EXE', False),
+    ('tasm_delay', [('tests/delay.asm', 'DELAY.ASM'), ('TASM', None)],
+     [['../TASM/TASM', 'DELAY.ASM', '/O'], ['../TASM/TLINK', 'DELAY.OBJ']], 'DELAY.EXE', False),
 ]
 
 
+def find_exe(folder, exe):
+    # Linkers on case-sensitive hosts may write smoke.exe for SMOKE.EXE.
+    for f in folder.iterdir():
+        if f.name.upper() == exe.upper():
+            return f.name
+    return None
+
+
 def check_build(update, work):
-    # Builds run in a folder inside the repo so the compilers' relative paths match tests/r_*.sh.
-    notes = []
-    for name, source, dos_name, commands, exe in BUILDS:
+    notes, ran, skipped = [], [], []
+    for name, files, commands, exe, required in BUILDS:
+        missing = [src for src, _ in files if not (ROOT / src).exists()]
+        if missing:
+            if required:
+                raise Failure('%s: %s missing from the repo' % (name, ', '.join(missing)))
+            skipped.append(name)
+            continue
         folder = Path(tempfile.mkdtemp(prefix='.smoke_', dir=ROOT))
         try:
-            shutil.copy(TESTS / source, folder / dos_name)
+            for src, dos_name in files:
+                if dos_name:
+                    shutil.copy(ROOT / src, folder / dos_name)
             for cmd in commands:
                 rc, out = ntvdm(cmd, folder, timeout=120)
                 if rc != 0:
                     raise Failure('%s: %s exited with %d:\n%s' % (name, cmd[-1], rc, out[-800:]))
-            if not (folder / exe).exists():
+            built = find_exe(folder, exe)
+            if not built:
                 raise Failure('%s: %s was not built:\n%s' % (name, exe, out[-800:]))
-            rc, out = ntvdm(['-x', exe], folder)
+            rc, out = ntvdm(['-x', built], folder)
             if rc != 0:
                 raise Failure('%s: %s exited with %d:\n%s' % (name, exe, rc, out[-500:]))
+            ran.append(name)
             n = baseline('build_' + name, stable(out), update)
             if n:
                 notes.append(name + ': ' + n)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
-    return ', '.join(b[0] for b in BUILDS) + ('; ' + '; '.join(notes) if notes else '')
+    return ', '.join(ran) + ('; skipped (not present): ' + ', '.join(skipped) if skipped else '') + \
+        ('; ' + '; '.join(notes) if notes else '')
 
 
 def python_check(args, timeout=300):
@@ -201,7 +255,8 @@ def check_disasm(update, work):
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if r.returncode != 0:
         raise Failure('disassembler harness did not compile:\n' + r.stdout.decode(errors='replace')[-1500:])
-    text = subprocess.run([str(exe)], stdout=subprocess.PIPE, check=True).stdout.decode()
+    # The Windows C runtime writes \r\n in text mode; the baseline uses \n.
+    text = subprocess.run([str(exe)], stdout=subprocess.PIPE, check=True).stdout.decode().replace('\r\n', '\n')
     path = BASE / 'disasm.txt.gz'
     if update or not path.exists():
         BASE.mkdir(exist_ok=True)

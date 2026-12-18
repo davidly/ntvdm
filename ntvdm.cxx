@@ -5525,6 +5525,18 @@ void handle_int_21( uint8_t c )
             // with a /r folder, changing the host drive would leave that folder and break relative paths
             if ( !root_is_folder() )
             {
+                // SetCurrentDirectory( "X:" ) returns to the folder recorded in the hidden "=X:" environment
+                // variable, or to X:\ if there is none. Only cmd.exe maintains those variables, so record the
+                // current folder before leaving its drive; otherwise probing drives (as LINK 5.x does) loses it
+                // when ntvdm is started by anything else.
+                char acCur[ MAX_PATH ];
+                DWORD len = GetCurrentDirectoryA( sizeof( acCur ), acCur );
+                if ( len > 2 && len < sizeof( acCur ) && ':' == acCur[ 1 ] )
+                {
+                    char acVar[ 4 ] = { '=', (char) toupper( acCur[ 0 ] ), ':', 0 };
+                    SetEnvironmentVariableA( acVar, acCur );
+                }
+
                 BOOL ok = SetCurrentDirectoryA( acDir );
                 tracer.Trace( "  result of SetCurrentDirectory to '%s': %d\n", acDir, ok );
             }
