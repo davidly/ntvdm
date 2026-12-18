@@ -82,6 +82,11 @@ def round_mag(a, prec, rc, negative):
     return n, e, inexact
 
 
+def rounded_up(q, r):
+    """True when the rounded magnitude r (a Fraction) is larger than the exact magnitude q: C1 after rounding."""
+    return abs(r) > abs(q)
+
+
 def to_ext(q, prec, rc, zero_sign=0):
     """Round an exact Fraction to an 80-bit register value. Returns (se, sig, inexact) or None
     if the result isn't a normal extended number (overflow, underflow or denormal)."""

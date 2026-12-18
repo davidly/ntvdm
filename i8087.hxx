@@ -1,6 +1,8 @@
-// Optional DOS math coprocessor. Arithmetic uses the portable x64os x87.hxx
-// (ced53b4). The instruction and real-mode state handling is local to NTVDM.
+// Optional DOS math coprocessor. Arithmetic uses the portable x87.hxx, kept identical
+// to the copy in davidly/x64os. The instruction and real-mode state handling is local to NTVDM.
 #pragma once
+// Plain inline: forcing all of x87.hxx into the interpreter exhausts memory on some build hosts.
+#define X87_EXT80_FORCEINLINE inline
 #include "x87.hxx"
 
 class i8087
@@ -184,7 +186,10 @@ class i8087
         return scaled( sign, ( sign ? 0 - bits : bits ) >> shift );
     }
 
-    Real load_real( uint64_t bits, unsigned n )
+    // A denormal operand of arithmetic is reported through operand_denormal, because a NaN or invalid
+    // operation takes precedence over the denormal exception. Arithmetic also gets signaling NaNs as
+    // they are, so it can raise IE and choose between two NaNs.
+    Real load_real( uint64_t bits, unsigned n, bool * operand_denormal = 0 )
     {
         int frac = n == 4 ? 23 : 52;
         int bias = n == 4 ? 127 : 1023;
@@ -195,11 +200,16 @@ class i8087
         if ( e == int( limit ) )
         {
             if ( !mantissa ) return Real::make_inf( sign );
+            if ( operand_denormal ) return pack( sign, 0x7fff, 0x8000000000000000ULL | ( mantissa << ( 63 - frac ) ) );
             if ( !( mantissa >> ( frac - 1 ) ) ) status |= Real::SW_IE;
             return pack( sign, 0x7fff, 0xc000000000000000ULL | ( mantissa << ( 63 - frac ) ) );
         }
         if ( e ) mantissa |= 1ULL << frac;
-        else if ( mantissa ) status |= Real::SW_DE;
+        else if ( mantissa )
+        {
+            if ( operand_denormal ) *operand_denormal = true;
+            else status |= Real::SW_DE;
+        }
         return scaled( sign, mantissa, ( e ? e : 1 ) - bias - frac );
     }
 
@@ -245,8 +255,11 @@ class i8087
                 status |= Real::SW_UE;
             return sign | q;
         }
-        uint64_t bits = ( uint64_t( e - 1 ) << frac ) + q;
-        if ( bits < inf ) return sign | bits;
+        if ( e <= 2 * bias ) // otherwise the shift below wraps the exponent of a real8
+        {
+            uint64_t bits = ( uint64_t( e - 1 ) << frac ) + q;
+            if ( bits < inf ) return sign | bits;
+        }
         bool infinity = !rc() || rc() == ( x.sign ? 1u : 2u );
         status = ( status & ~C1 ) | Real::SW_OE | Real::SW_PE | ( infinity ? C1 : 0 );
         return sign | ( infinity ? inf : inf - 1 );
@@ -321,12 +334,13 @@ class i8087
         unsigned result = Real::compare( a, b );
         status = ( status & ~CC ) | codes[result];
         if ( result == 3 && ( !quiet || a.is_snan() || b.is_snan() ) ) status |= Real::SW_IE;
-        if ( a.is_denormal() || b.is_denormal() ) status |= Real::SW_DE;
+        if ( result != 3 && ( a.is_denormal() || b.is_denormal() ) ) status |= Real::SW_DE;
     }
 
-    void arithmetic( unsigned op, unsigned dest, Real rhs, bool drop )
+    void arithmetic( unsigned op, unsigned dest, Real rhs, bool drop, bool rhs_denormal = false )
     {
         Real lhs = get( dest );
+        if ( rhs_denormal && !lhs.is_nan() && !rhs.is_nan() ) status |= Real::SW_DE;
         bool add_or_sub = op == 0 || op == 4 || op == 5;
         if ( add_or_sub && projective() && lhs.is_inf() && rhs.is_inf() )
         {
@@ -367,12 +381,23 @@ class i8087
         push( pack( false, exponents[i], sig ) );
     }
 
+    // A denormal or pseudo-denormal register operand. get() gives pseudo-denormals exponent 1 for math.
+    bool denormal_operand( unsigned i ) const
+    {
+        if ( empty( i ) ) return false;
+        const Real & v = regs[ physical( i ) ];
+        return !v.exp && v.sig;
+    }
+
+    bool nan_operand( unsigned i ) const { return !empty( i ) && regs[ physical( i ) ].is_nan(); }
+
     void examine()
     {
         Real x = regs[top];
         status &= ~CC;
         if ( x.sign ) status |= C1;
         if ( empty( 0 ) ) status |= C3 | C0;
+        else if ( x.exp == 0x7fff && !( x.sig >> 63 ) ) {} // pseudo-infinity and pseudo-NaN are unsupported
         else if ( x.is_zero() ) status |= C3;
         else if ( x.is_denormal() ) status |= C3 | C2;
         else if ( x.is_inf() ) status |= C2 | C0;
@@ -476,21 +501,36 @@ class i8087
         if ( op == 0xe5 ) { examine(); return; }
         if ( op >= 0xe8 && op <= 0xee ) { constant( op - 0xe8 ); return; }
         if ( op == 0xf6 || op == 0xf7 ) { top = physical( op == 0xf6 ? 7 : 1 ); return; }
+        if ( op == 0xe0 || op == 0xe1 )
+        {
+            // FCHS and FABS only change the sign bit, whatever the encoding. An empty
+            // register gives the indefinite unchanged.
+            bool underflow = empty( 0 );
+            Real r = raw_get( 0 );
+            if ( !underflow ) r.sign = op == 0xe0 ? !r.sign : false;
+            put( 0, r );
+            return;
+        }
+        bool x_denormal = denormal_operand( 0 );
         Real x = get( 0 );
-        if ( op == 0xe0 ) { put( 0, -x ); return; }
-        if ( op == 0xe1 ) { put( 0, x.abs() ); return; }
-        if ( op == 0xe4 ) { compare( x, Real::make_zero() ); return; }
+        if ( op == 0xe4 )
+        {
+            compare( x, Real::make_zero() );
+            if ( x_denormal ) status |= Real::SW_DE;
+            return;
+        }
         if ( op == 0xfa )
         {
             if ( projective() && x.is_inf() ) { status |= Real::SW_IE; put( 0, indefinite() ); }
             else put( 0, Real::sqrt( x ) );
+            if ( x_denormal ) status |= Real::SW_DE;
             return;
         }
         if ( op == 0xfc )
         {
             Real r = x.round_mode( control );
             if ( x.is_snan() ) status |= Real::SW_IE;
-            if ( x.is_denormal() ) status |= Real::SW_DE;
+            if ( x_denormal ) status |= Real::SW_DE;
             if ( !x.is_nan() && Real::compare( r, x ) != 2 )
             {
                 status |= Real::SW_PE;
@@ -500,7 +540,17 @@ class i8087
             return;
         }
         Real::set_pc_bits( Real::CW_PC_64 );
-        if ( x.is_denormal() ) status |= Real::SW_DE;
+        // Two-operand instructions also use ST1. A NaN operand takes precedence over a denormal one.
+        bool binary = op == 0xf1 || op == 0xf3 || op == 0xf5 || op == 0xf8 || op == 0xf9 || op == 0xfd;
+        if ( !binary ? x_denormal : ( ( x_denormal || denormal_operand( 1 ) ) && !x.is_nan() && !nan_operand( 1 ) ) )
+            status |= Real::SW_DE;
+        if ( ( op == 0xf2 || op == 0xf4 || op == 0xfb ) && !empty( 7 ) )
+        {
+            // FPTAN, FXTRACT and FSINCOS push a second result. On a full stack both are the indefinite.
+            put( 0, indefinite() );
+            push( indefinite() );
+            return;
+        }
         switch ( op )
         {
             case 0xf0: // F2XM1
@@ -514,7 +564,10 @@ class i8087
                 pop();
                 break;
             case 0xf3:
-                put( 1, Real::atan2( get( 1 ), x ) );
+                {
+                    Real y = get( 1 );
+                    put( 1, ( x.is_nan() || y.is_nan() ) ? x + y : Real::atan2( y, x ) );
+                }
                 pop();
                 break;
             case 0xf4: // FXTRACT
@@ -522,7 +575,8 @@ class i8087
                 Real exponent = x;
                 if ( x.is_zero() ) { status |= Real::SW_ZE; exponent = Real::make_inf( true ); }
                 else if ( x.is_inf() ) exponent = Real::make_inf();
-                else if ( !x.is_nan() )
+                else if ( x.is_nan() ) exponent = x = x + x; // quiets a signaling NaN, raising IE
+                else
                 {
                     int shift = x87::clz64( x.sig );
                     exponent = integer( uint64_t( ( x.exp ? x.exp : 1 ) - Real::EXP_BIAS - shift ), 8 );
@@ -536,7 +590,14 @@ class i8087
             case 0xfd: // FSCALE
             {
                 Real y = get( 1 );
-                if ( y.is_nan() ) { put( 0, y ); break; }
+                if ( x.is_nan() || y.is_nan() ) { put( 0, x + y ); break; }
+                if ( y.is_inf() )
+                {
+                    // 0 scaled by +infinity and infinity scaled by -infinity are invalid.
+                    if ( y.sign ? x.is_inf() : x.is_zero() ) { status |= Real::SW_IE; put( 0, indefinite() ); }
+                    else if ( !x.is_zero() && !x.is_inf() ) put( 0, y.sign ? Real::make_zero( x.sign ) : Real::make_inf( x.sign ) );
+                    break;
+                }
                 int scale = y.exp < 0x3fff ? 0 : y.exp >= 0x400e ? 32768 : int( y.sig >> ( 0x403e - y.exp ) );
                 put( 0, x.ldexp( y.sign ? -scale : scale ) );
                 break;
@@ -544,6 +605,15 @@ class i8087
             case 0xf2: case 0xfb: case 0xfe: case 0xff:
                 if ( !x.is_nan() && !x.is_inf() && x.exp >= 0x403e ) { status |= C2; break; }
                 status &= ~C2;
+                if ( x.is_nan() )
+                {
+                    // A quiet NaN result (IE for a signaling one), twice for FPTAN and FSINCOS. An empty
+                    // stack gives the indefinite the same way.
+                    x = x + x;
+                    put( 0, x );
+                    if ( op == 0xf2 || op == 0xfb ) push( x );
+                    break;
+                }
                 if ( op == 0xf2 ) { put( 0, Real::tan( x ) ); push( Real::make_one( false ) ); }
                 else if ( op == 0xff ) put( 0, Real::cos( x ) );
                 else
@@ -561,7 +631,9 @@ class i8087
         {
             unsigned n = op == 0xde ? 2 : op == 0xdc ? 8 : 4;
             uint64_t bits = m.read( n );
-            arithmetic( field, 0, ( op & 2 ) ? integer( bits, n ) : load_real( bits, n ), false );
+            bool denormal = false;
+            Real rhs = ( op & 2 ) ? integer( bits, n ) : load_real( bits, n, &denormal );
+            arithmetic( field, 0, rhs, false, denormal );
             return true;
         }
         if ( op == 0xd9 || op == 0xdd )
@@ -817,6 +889,10 @@ public:
         else
             ok = register_op( op, modrm, field, modrm & 7 );
         status |= Real::get_status();
+
+        // For register operands an invalid operation takes precedence over a denormal operand. A real4 or
+        // real8 memory operand is converted first, so its denormal exception stands (except beside a NaN).
+        if ( modrm >= 0xc0 && ( status & Real::SW_IE ) ) status &= uint16_t( ~Real::SW_DE );
 
         uint16_t raised = status & 0x7f;
         uint16_t unmasked = raised & ~control & 0x3f;

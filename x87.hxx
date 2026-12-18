@@ -1,8 +1,21 @@
 /*
   coded by ChatGPT v5.2. vibe from David Lee
-  Software extended-precision arithmetic from davidly/x64os, ced53b4.
-  Let the compiler choose what to inline. Forcing all arithmetic into
-  the 8086 interpreter exhausts memory on some build hosts.
+  x87.hxx  (single-header, no deps)
+
+  Software implementation of Intel x87 80-bit extended precision (1 sign, 15 exp, 64 sig with explicit integer bit).
+  The same file is used by davidly/x64os and davidly/ntvdm; keep the copies identical.
+
+  ✅ Compiles with: MSVC, GCC, Clang
+  ✅ Runs on: little-endian AND big-endian hosts
+     - Raw 10-byte x87 format is ALWAYS interpreted/emitted as little-endian (Intel memory layout).
+  ✅ Basic ops: +, -, *, /, sqrt, and the x87 transcendental helpers
+
+  Notes:
+    - Exception flags accumulate in a status word; traps are left to the caller.
+    - NaN results follow x87 rules: a QNaN beats an SNaN, then the larger significand, then the positive one.
+    - Some "unsupported" ext80 encodings are canonicalized.
+    - Define X87_EXT80_FORCEINLINE before including this file to change how its helpers are inlined.
+      (ntvdm uses plain inline: forcing all arithmetic into its 8086 interpreter exhausts memory on some build hosts.)
 */
 
 #ifndef X87_EXT80_HXX_INCLUDED
@@ -15,7 +28,14 @@
 #if defined(_MSC_VER)
   #include <intrin.h>
 #endif
-#define X87_EXT80_FORCEINLINE inline
+
+#ifndef X87_EXT80_FORCEINLINE
+  #if defined(_MSC_VER)
+    #define X87_EXT80_FORCEINLINE __forceinline
+  #else
+    #define X87_EXT80_FORCEINLINE inline __attribute__((always_inline))
+  #endif
+#endif
 
 namespace x87 {
 
@@ -1050,38 +1070,13 @@ struct ext80 {
     // Apply exponent delta
     E += n;
 
-    ext80 r;
-    r.sign = a.sign;
-
-    // Overflow → infinity
-    if (E + EXP_BIAS >= EXP_INF_NAN) {
-      return make_inf(r.sign);
-    }
-
-    // Normal range
-    if (E + EXP_BIAS > 0) {
-      r.exp = (uint16_t)(E + EXP_BIAS);
-      r.sig = local_sign;
-      r.normalize();
-      apply_fp_control(r);
-      return r;
-    }
-
-    // Underflow → subnormal or zero
-    int shift = 1 - (E + EXP_BIAS);   // how far we must shift right
-    if (shift >= 64) {
-      return make_zero(r.sign);
-    }
-
-    u128 m = u128_from64(local_sign);
-    m = shr_sticky(m, shift);
-
-    r.exp = 0;
-    r.sig = u128_lo(m) & SIG_FRAC_MASK;
-
-    if (r.sig == 0) return make_zero(r.sign);
-
-    apply_fp_control(r);
+    // Like FSCALE: exact unless out of range, where it overflows or underflows (to a denormal or zero) under
+    // the rounding mode with the usual flags. Precision control doesn't apply.
+    constexpr int EXTRA = 3;
+    const uint16_t saved_cw = control_word_ref();
+    set_pc_bits(CW_PC_64);
+    ext80 r = round_pack(shl(u128_from64(local_sign), EXTRA), EXTRA, a.sign, E);
+    control_word_ref() = saved_cw;
     return r;
   } //ldexp
 
@@ -1442,55 +1437,58 @@ struct ext80 {
     if (y.is_nan()) return y;
     if (x.is_nan()) return x;
 
-    const ext80 zero = ext80::from_double(0.0);
-    const ext80 pi   = ext80::from_double(3.141592653589793238462643383279502884L);
-    const ext80 half_pi = pi * ext80::from_double(0.5);
+    // pi = pi_hi + pi_lo, with pi_hi the FLDPI value (round to nearest). pi/2 and pi/4 share its significand.
+    ext80 pi_hi, pi_lo, half_pi, quarter_pi;
+    pi_hi.sign = false; pi_hi.exp = 0x4000; pi_hi.sig = 0xC90FDAA22168C235ull;
+    pi_lo.sign = true;  pi_lo.exp = 0x3FBE; pi_lo.sig = 0xECE675D1FC8F8CBBull;
+    half_pi = pi_hi; half_pi.exp = 0x3FFF;
+    quarter_pi = pi_hi; quarter_pi.exp = 0x3FFE;
 
     // Both zero → undefined → NaN (matches libm/x87)
     if (x.is_zero() && y.is_zero())
       return make_qnan(1);
 
-    // y = 0
+    // The multiples of pi below are rounded, so they raise precision.
+    ext80 t;
     if (y.is_zero()) {
-      if (!x.sign) return y;                 // +0 or -0
-      return y.sign ? -pi : pi;              // ±pi depending on sign of y
+      t = x.sign ? pi_hi : y.abs();          // +0 or pi, signed like y below
+      if (x.sign) raise(SW_PE);
+    } else if (x.is_zero()) {
+      t = half_pi;
+      raise(SW_PE);
+    } else if (x.is_inf() || y.is_inf()) {
+      if (!(x.is_inf() && !x.sign && !y.is_inf())) raise(SW_PE);
+      if (x.is_inf() && y.is_inf()) {
+        if (x.sign) {
+          fp_control_guard guard(CW_PC_64, CW_RC_NEAR);
+          t = (pi_hi - quarter_pi) + (pi_lo - pi_lo.ldexp(-2)); // 3pi/4
+        } else t = quarter_pi;
+      } else if (y.is_inf()) t = half_pi;
+      else t = x.sign ? pi_hi : make_zero();
+    } else {
+      fp_control_guard guard(CW_PC_64, CW_RC_NEAR);
+      const uint16_t saved_status = status_ref(); // intermediate steps may raise flags the result doesn't
+      // atan(r) for r = min(|x|,|y|) / max(|x|,|y|) <= 1, where tan is well conditioned. A double gives the
+      // first approximation, then Newton steps on f(t) = tan(t) - r with the extended tan:
+      // t' = t - (tan(t) - r) / (1 + tan^2(t)).
+      const ext80 ax = x.abs(), ay = y.abs();
+      const bool swap = compare(ay, ax) == 0; // |y| > |x|
+      const ext80 r = swap ? ax / ay : ay / ax;
+      t = r.is_zero() ? r : ext80::from_double(std::atan(r.to_double()));
+      if (!r.is_zero()) {
+        const ext80 one = make_one(false);
+        for (int i = 0; i < 2; ++i) {
+          ext80 tan_t = tan(t);
+          t = t - (tan_t - r) / (one + tan_t * tan_t);
+        }
+      }
+      // Rebuild the angle in (0, pi]: pi/2 - t when |y| > |x|, then pi - t when x < 0. The low part of pi
+      // keeps these subtractions accurate to the last bit.
+      if (swap) t = (half_pi - t) + pi_lo.ldexp(-1);
+      if (x.sign) t = (pi_hi - t) + pi_lo;
+      status_ref() = saved_status | SW_PE;
     }
-
-    // x = 0
-    if (x.is_zero()) {
-      return y.sign ? -half_pi : half_pi;
-    }
-
-    // infinities
-    if (x.is_inf() || y.is_inf()) {
-      // Reduce to signs only (like hardware)
-      double yd = y.sign ? -1.0 : 1.0;
-      double xd = x.sign ? -1.0 : 1.0;
-      return ext80::from_double(std::atan2(yd, xd));
-    }
-
-    // --- Core computation ---
-
-    // Initial approximation from double
-    double yd = y.to_double();
-    double xd = x.to_double();
-    ext80 theta = ext80::from_double(std::atan2(yd, xd));
-
-    // Refine using Newton on f(t) = tan(t) - y/x
-    // f'(t) = sec^2(t) = 1 + tan^2(t)
-    // t' = t - (tan(t) - y/x) / (1 + tan^2(t))
-
-    ext80 r = y / x;
-    ext80 t = theta;
-
-    // Two iterations are plenty for 80-bit
-    for (int i = 0; i < 2; ++i) {
-      ext80 tan_t = ext80::from_double(std::tan(t.to_double())); // seed via double
-      ext80 f = tan_t - r;
-      ext80 fp = ext80::from_double(1.0) + tan_t * tan_t;
-      t = t - f / fp;
-    }
-
+    if (y.sign) t.sign = !t.sign;
     t.normalize();
     ext80::apply_fp_control(t);
     return t;
@@ -1667,7 +1665,16 @@ private:
     return r;
   } //quiet_nan
 
+  // The NaN result of a two-operand instruction, from the operands as given (before canonicalize, which would
+  // quiet them). As on the x87: a QNaN wins over an SNaN, and of two QNaNs or two SNaNs the one with the larger
+  // significand wins.
   static X87_EXT80_FORCEINLINE ext80 nan_binop(const ext80& a, const ext80& b) {
+    if (a.is_nan() && b.is_nan()) {
+      const bool as = a.is_snan(), bs = b.is_snan();
+      if (as != bs) return quiet_nan(as ? b : a);
+      if (a.sig != b.sig) return quiet_nan(b.sig > a.sig ? b : a);
+      return quiet_nan(a.sign ? b : a); // equal significands: the positive one
+    }
     if (a.is_nan()) return quiet_nan(a);
     if (b.is_nan()) return quiet_nan(b);
     return make_qnan(1);
@@ -2028,6 +2035,7 @@ private:
 
   // ---- add/sub ----
   static X87_EXT80_FORCEINLINE ext80 addsub(ext80 a, ext80 b, bool subop) {
+    const ext80 a0 = a, b0 = b;
     const bool snan = a.is_snan() || b.is_snan();
     const bool denormal = a.is_denormal() || b.is_denormal();
     a.canonicalize(); b.canonicalize();
@@ -2035,7 +2043,7 @@ private:
     // Handle NaNs using the *original* operands (do NOT flip b for subtraction here)
     if (a.is_nan() || b.is_nan()) {
       if (snan) raise(SW_IE);
-      return nan_binop(a, b);
+      return nan_binop(a0, b0);
     }
 
     // For non-NaN values, subtraction is addition with flipped sign on b
@@ -2106,13 +2114,14 @@ private:
 
   // ---- multiply (fixed rounding: keep EXTRA bits during normalization) ----
   static X87_EXT80_FORCEINLINE ext80 mul(ext80 a, ext80 b) {
+    const ext80 a0 = a, b0 = b;
     const bool snan = a.is_snan() || b.is_snan();
     const bool denormal = a.is_denormal() || b.is_denormal();
     a.canonicalize(); b.canonicalize();
 
     if (a.is_nan() || b.is_nan()) {
       if (snan) raise(SW_IE);
-      return nan_binop(a, b);
+      return nan_binop(a0, b0);
     }
     if ((a.is_zero() && b.is_inf()) || (b.is_zero() && a.is_inf())) {
       raise(SW_IE);
@@ -2146,13 +2155,14 @@ private:
 
   // ---- divide (correct: avoids >128-bit numerator; keeps EXTRA bits via remainder) ----
   static X87_EXT80_FORCEINLINE ext80 div(ext80 a, ext80 b) {
+    const ext80 a0 = a, b0 = b;
     const bool snan = a.is_snan() || b.is_snan();
     const bool denormal = a.is_denormal() || b.is_denormal();
     a.canonicalize(); b.canonicalize();
 
     if (a.is_nan() || b.is_nan()) {
       if (snan) raise(SW_IE);
-      return nan_binop(a, b);
+      return nan_binop(a0, b0);
     }
     if ((a.is_inf() && b.is_inf()) || (a.is_zero() && b.is_zero())) {
       raise(SW_IE);
@@ -2171,6 +2181,10 @@ private:
     int eb = (b.exp == 0) ? (1 - EXP_BIAS) : (int(b.exp) - EXP_BIAS);
     uint64_t sa = (a.exp == 0) ? (a.sig & SIG_FRAC_MASK) : a.sig;
     uint64_t sb = (b.exp == 0) ? (b.sig & SIG_FRAC_MASK) : b.sig;
+
+    // Normalize denormal significands so the quotient below fits in 64 bits.
+    { int z = clz64(sa); sa <<= z; ea -= z; }
+    { int z = clz64(sb); sb <<= z; eb -= z; }
 
     constexpr int EXTRA = 3;
 
@@ -2216,5 +2230,53 @@ private:
 }; //ext80
 
 } // namespace x87
+// ------------------------
+// Tiny test harness
+// ------------------------
+#ifdef X87_EXT80_TEST
+#include <cstdio>
+
+static void dump10(const x87::ext80& v) {
+  uint8_t b[10]; v.to_bytes_le(b);
+  for (int i = 9; i >= 0; --i) std::printf("%02X", b[i]);
+}
+
+int main() {
+  using x87::ext80;
+
+  auto a = ext80::from_double(1.5);
+  auto b = ext80::from_double(2.25);
+  auto c = a + b;
+  auto d = a * b;
+  auto e = ext80::sqrt(b);
+
+  std::printf("a=1.5        bytes="); dump10(a); std::printf("  to_double=%.17g\n", a.to_double());
+  std::printf("b=2.25       bytes="); dump10(b); std::printf("  to_double=%.17g\n", b.to_double());
+  std::printf("c=a+b        bytes="); dump10(c); std::printf("  to_double=%.17g\n", c.to_double());
+  std::printf("d=a*b        bytes="); dump10(d); std::printf("  to_double=%.17g\n", d.to_double());
+  std::printf("e=sqrt(b)    bytes="); dump10(e); std::printf("  to_double=%.17g\n", e.to_double());
+
+  auto inf  = ext80::make_inf(false);
+  auto ninf = ext80::make_inf(true);
+  auto z    = ext80::make_zero(false);
+
+  auto t1 = inf + ninf; // NaN
+  auto t2 = inf * z;    // NaN
+  auto t3 = z / z;      // NaN
+  auto t4 = inf / b;    // inf
+  auto t5 = b / inf;    // 0
+  auto t6 = ext80::sqrt(ninf); // NaN
+
+  std::printf("inf + -inf => class=%d (nan=4)\n", (int)t1.classify());
+  std::printf("inf * 0    => class=%d (nan=4)\n", (int)t2.classify());
+  std::printf("0/0        => class=%d (nan=4)\n", (int)t3.classify());
+  std::printf("inf/2.25   => class=%d sign=%d\n", (int)t4.classify(), (int)t4.sign);
+  std::printf("2.25/inf   => class=%d (zero=0)\n", (int)t5.classify());
+  std::printf("sqrt(-inf) => class=%d (nan=4)\n", (int)t6.classify());
+
+  return 0;
+}
+#endif
+
 #undef X87_EXT80_FORCEINLINE
 #endif

@@ -207,7 +207,7 @@ def main():
                 print('    %-28s %5d  e.g. %s %s' % (name, len(items), tid, '; '.join(diffs)[:140]))
 
     if args.update_known:
-        KNOWN.write_text(KNOWN_HEADER + '\n'.join(known_lines) + '\n')
+        KNOWN.write_text(KNOWN_HEADER + ''.join(line + '\n' for line in known_lines))
         print('wrote %d known failures to %s' % (len(known_lines), KNOWN.name))
         return
     if fixed:

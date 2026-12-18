@@ -434,6 +434,10 @@ def group_trans(b):
         for x in (e80(0, 0), e80(0x8000, 0), e80(0x7fff, 0xc000000000000000), e80(0x7fff, 0xa000000000000000)):
             b.add(name, reg_form(0xd9, modrm), make_state([x, ext(1.0)], top=b.top()))
         b.add(name, reg_form(0xd9, modrm), make_state([], top=b.top()))
+        # Full stack. Rosetta 2 sets PE for FPTAN and FSINCOS here although nothing is computed, so PE is
+        # ignored for these.
+        b.add(name, reg_form(0xd9, modrm), make_state([ext(0.5)] * 8, top=b.top()),
+              {'mask_sw': R.PE} if name in ('fptan', 'fsincos') else None)
 
 
 GROUPS = [('load', group_load), ('store', group_store), ('arith_reg', group_arith_reg),
@@ -556,7 +560,8 @@ def expect_arith(t, opname, a, b, dest, pop):
     r = R.to_ext(q, prec, rc, zero_sign(opname, neg(a), neg(b), rc) if q == 0 else 0)
     if r is None:
         return None
-    return (dest - 1 if pop else dest), (r[0], r[1]), (R.PE if r[2] else 0)
+    up = r[2] and R.rounded_up(q, R.value(r[0], r[1]))
+    return (dest - 1 if pop else dest), (r[0], r[1]), (R.PE if r[2] else 0) | (R.C1 if up else 0)
 
 
 def reference(t):
@@ -608,7 +613,8 @@ def reference(t):
             return 0, v, 0
         s = R.sqrt_frac(q, prec)
         r = R.to_ext(s, prec, (cw >> 10) & 3)
-        return 0, (r[0], r[1]), (R.PE if r[2] else 0)
+        up = r[2] and R.rounded_up(s, R.value(r[0], r[1]))
+        return 0, (r[0], r[1]), (R.PE if r[2] else 0) | (R.C1 if up else 0)
     return None
 
 
@@ -653,6 +659,8 @@ def check(t, stats):
     flags = final['sw'] & 0x3f
     ref = reference(t)
     if ref is not None:
+        flags = final['sw'] & (0x3f | R.C1)
+        mask = 0x3f | R.C1
         idx, val, rflags = ref
         got = st_val(final, idx)
         if got != val:
@@ -670,7 +678,7 @@ def check(t, stats):
             if os.environ.get('SHOW_FIXES'):
                 print('  flag %s cw %04x st %s mem %s: host %02x ref %02x' % (t['name'], t['initial']['cw'], t['initial']['st'][:2],
                       t['initial']['mem'][:16], flags, rflags))
-            final['sw'] = (final['sw'] & ~0x3f) | rflags
+            final['sw'] = (final['sw'] & ~mask) | rflags
         stats['checked'] += 1
         return
     s = check_store(t)
@@ -729,18 +737,10 @@ def apply_mpfr(tests):
         del t['meta']['mpfr']
 
 
-def nan_tie(t):
-    """Two NaN operands with equal significands and different signs: Intel documents that the larger
-    significand wins but not which sign a tie keeps, so these aren't used."""
-    st = t['initial']['st']
-    regs = [R.split(v) for v in st[:2] if v]
-    if len(regs) == 2 and all(R.classify(*v) in ('qnan', 'snan') for v in regs):
-        a, b = regs
-        return (a[1] | (1 << 62)) == (b[1] | (1 << 62)) and a[0] != b[0]
-    return False
-
-
 def adjust_for_8087(t):
+    if t['name'] in [n for n, _, _ in TRANS]:
+        # C1 is undefined after transcendental instructions on the 8087.
+        t['mask'] = {'sw': t.get('mask', {}).get('sw', 0) | R.C1}
     if t['name'] == 'fninit':
         t['final']['cw'] = 0x03ff     # the 8087 sets IEM; the 80287 and later use 037Fh
 
@@ -752,13 +752,16 @@ def main():
     for seed, (name, fn) in enumerate(GROUPS):
         b = Builder(1000 + seed)
         fn(b)
-        b.tests = [t for t in b.tests if not nan_tie(t)]
         run_host(b.tests)
         apply_mpfr(b.tests)
         stats = {'checked': 0, 'flag_fixes': 0, 'value_fixes': {}}
         for t in b.tests:
             check(t, stats)
             adjust_for_8087(t)
+            if 'mask_sw' in t.get('meta', {}):
+                t['mask'] = {'sw': t['meta'].pop('mask_sw')}
+                if not t['meta']:
+                    del t['meta']
             del t['host']
         with open(OUT / (name + '.json'), 'w') as f:
             f.write('[\n')

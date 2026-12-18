@@ -40,10 +40,14 @@ x86-64 program. On Apple Silicon it runs under Rosetta 2, and Rosetta's x87 is a
 emulation that isn't quite right, so results are checked independently:
 
 * `x87ref.py` computes exact results with Python fractions for arithmetic, square root,
-  integer, BCD and real stores on ordinary operands (about 12,500 tests). Where Rosetta
-  differs, the exact result is used. That fixed 6 divisions that round near a halfway point.
+  integer, BCD and real stores on ordinary operands (about 12,500 tests), including the
+  PE and C1 flags. Where Rosetta differs, the exact result is used. That fixed 6
+  divisions that round near a halfway point.
 * Transcendental results come from MPFR (`mpfr87.c`), correctly rounded, with a 2 ulp
-  tolerance and C1 and PE ignored. Rosetta's FYL2XP1 was up to 109 ulps off.
+  tolerance and PE ignored. Rosetta's FYL2XP1 was up to 109 ulps off. C1 is ignored for
+  all transcendental tests, since it's undefined after them on the 8087.
+* Rosetta sets PE for FPTAN and FSINCOS on a full stack, where nothing is computed, so
+  PE is ignored for those two tests.
 * Rosetta's FBLD doesn't check for stack overflow, and it rejects the undocumented DC/DE
   FCOM aliases. Those tests run an equivalent instruction on the host.
 
@@ -53,8 +57,8 @@ The expected results are therefore 80387-style behavior, with these 8087 adjustm
 * Tests use affine infinity (control word bit 12 set). Projective mode is covered by
   `tests/test_8087.py`, from the 8087 manual.
 * Exceptions are masked. Unmasked responses and the NMI are in `tests/test_8087.py`.
-* Two NaN operands with equal significands and different signs are left out, because Intel
-  doesn't document which sign wins.
+* Two NaN operands with equal significands and different signs give the positive one, as
+  Rosetta 2 and x64os do (Intel documents only that the larger significand wins).
 
 Regenerating needs an x86-64 host or Rosetta, a C compiler, and MPFR (`brew install mpfr`):
 
