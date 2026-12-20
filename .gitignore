@@ -36,6 +36,8 @@ test86/vc140.pdb
 test86/bin*-david-arm64
 test86/bin[0-9]/test86
 test86/binfast/test86
+test86/guest/
+test86/__pycache__/
 test86/clangbin[0-9]/test86
 test86/clangbinfast/test86
 test86/out_bin*.txt

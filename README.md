@@ -128,6 +128,13 @@ REALS.LNK in the temporary directory.
 `python3 test87/run87.py` runs about 34,000 single-instruction x87 vectors
 with initial and expected coprocessor state. See [test87/README.md](test87/README.md).
 
+### test86 in the other emulators
+
+`test86/build_guests.sh` cross-compiles test86 for the Linux emulators in my sister repos (ArmOS, RVOS,
+SparcOS, M68, x64os and x32os), and `test86/runall.sh -e all` runs the 8086 tests inside each of them;
+`-e rvos` runs just one. SparcOS and M68 cover big-endian. This needs Linux or macOS, with those repos
+checked out next to ntvdm, the emulators built, and their cross-compilers installed.
+
 ### Smoke test
 
 After building, `./smoke.sh` (Windows: `smoke.bat`), which runs
