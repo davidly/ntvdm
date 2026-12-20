@@ -7,14 +7,10 @@
 
 Exits with the number of failed files (0 if all passed, at most 255).
 
-tests/*.t86 (~10,000 hardware-validated cases per opcode) are NOT checked into this repo
-(about 140 MB -- see .gitignore) and must be fetched and converted separately. That corpus
-originates from Tom Harte's ProcessorTests project (github.com/TomHarte/ProcessorTests, now
-archived, redirects to github.com/SingleStepTests/ProcessorTests), generated with Folkert van
-Heusden's assistance. Use that repo's 8088/v1 folder; github.com/SingleStepTests/8088 now has
-only v2, from newer/different hardware, which works too. See
-convert_singlesteptests.py in this directory for the clone and convert steps.
-sample/ is checked in, and has the first 1,000 v2 cases per opcode; see sample/README.md.
+sample/ is checked in, and has the first 1,000 cases per opcode of the SingleStepTests 8088 V2
+corpus, which was captured from real hardware; see sample/README.md.
+tests/*.t86 is all of that corpus, up to 10,000 cases per opcode. It isn't checked in; fetch.py
+downloads and converts it.
 edge_cases/ is checked in; see edge_cases/README.md.
 """
 import argparse

@@ -10,7 +10,7 @@ Checks:
   x87        tests/test_8087.py (without the dos_compilers tests) and a sample of the test87 vectors
   dos        tests/test_dos_handles.py and tests/test_timer_registers.py
   cpu        test86/runall.py: the edge cases and a sample of the SingleStepTests corpus, plus all
-             of it when it has been converted into test86/tests; skipped if test86/test86 hasn't been built (test86/ms.sh)
+             of it when test86/fetch.py has downloaded it; skipped if test86/test86 hasn't been built (test86/ms.sh)
   disasm     the instruction disassembler against a golden listing, when a C++ compiler is available
 
 More thorough: test87/run87.py (all x87 vectors), tests/runall.sh
@@ -217,7 +217,7 @@ def check_cpu(update, work):
     m = re.search(r'(\d+) files, (\d+) passed', out)
     corpus = any((ROOT / 'test86' / 'tests' / f).exists() for f in ('00.t86', '00.json'))
     return '%s files%s' % (m.group(1) if m else '?', '' if corpus else
-                           ' (a sample of the SingleStepTests corpus; for all of it see test86/convert_singlesteptests.py)')
+                           ' (a sample of the SingleStepTests corpus; for all of it run test86/fetch.py)')
 
 
 DISASM_HARNESS = r'''

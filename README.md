@@ -134,7 +134,7 @@ After building, `./smoke.sh` (Windows: `smoke.bat`), which runs
 `python3 tests/smoke.py`, checks the main areas in a few seconds: sample programs in the repo, building with MSC 1, MSC 3 and
 TASM from the repo, the 8087 tests and a sample of the x87 vectors, DOS file
 handles and timers, test86 (its edge cases and a sample of the SingleStepTests
-corpus, plus all of it when it has been converted; skipped if `test86/test86` isn't built) and the
+corpus, plus all of it if `test86/fetch.sh` has downloaded it; skipped if `test86/test86` isn't built) and the
 disassembler. `--update` rewrites its baselines in `tests/smoke_baseline`.
 
 ### Applications Tested

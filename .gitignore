@@ -15,6 +15,7 @@ test86/tests/*.json
 !test86/tests/C4_wraptest.json
 !test86/tests/8088.json
 test86/tests/undocumented/
+test86/download/
 test86/**/test86.log
 
 # test86: compiled binaries and their per-build-variant run logs (produced by ms.sh and

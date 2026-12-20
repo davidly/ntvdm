@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 """
-Converts the SingleStepTests 8088 JSON test corpus (V1 or V2) into the compact binary
+Converts the SingleStepTests 8088 JSON test corpus into the compact binary
 files (.t86) that test86.cxx reads from tests/ and tests/undocumented/.
+
+fetch.py downloads the corpus and runs this on it, so it's rarely needed on its
+own.
 
 Background
 ----------
-tests/ and tests/undocumented/ hold ~10,000 hardware-validated before/after
-test cases per opcode. That data is not checked into this repo (see
-.gitignore -- it's about 140 MB, or 2.4 GB as JSON) and has to be fetched and converted
-separately; this script does the conversion.
+The corpus has up to 10,000 before/after test cases per opcode, captured from a
+real 8088. Only a sample of it is checked into this repo, in sample/. The rest
+is about 140 MB, or several GB as JSON, so .gitignore excludes it.
 
-The original source of this data is Tom Harte's ProcessorTests project
-(github.com/TomHarte/ProcessorTests -- now archived, redirects to
-github.com/SingleStepTests/ProcessorTests). The V1 8088 test set used here
-was generated with Folkert van Heusden's assistance and is in that repo's
-8088/v1 folder (325 gzipped files, about 850 MB).
+The current version, V2, is the v2 folder of
+https://github.com/SingleStepTests/8088, by Daniel Balsom. It's the default.
 
-https://github.com/SingleStepTests/8088 now holds V2, which was produced later
-with different hardware. This script converts its JSON files too, and test86
-passes them. sample/ holds the first 1,000 tests of each V2 file.
+The older V1, which Folkert van Heusden helped generate, also works. It's the
+8088/v1 folder of https://github.com/SingleStepTests/ProcessorTests (archived;
+originally github.com/TomHarte/ProcessorTests). It has an opcode that V2
+doesn't, 0F, but no license, and it found fewer bugs here.
 
 File format
 -----------
@@ -47,15 +47,13 @@ Names, hashes, bus cycles and the (always empty) queue aren't kept: test86
 reports failures by test number and disassembles the instruction. Test n is the
 nth test of the JSON file. --show prints one.
 
-Upstream has two forms of V1: some copies repeat unchanged registers and RAM in
-`final`, and some list only what changed. Both work. Every file is decoded
+V1 repeats most unchanged registers and RAM in `final`, and V2 lists only what
+changed. Both work. Every file is decoded
 again after it is written and compared with the JSON.
 
 Usage
 -----
-    git clone --depth 1 --filter=blob:none --sparse https://github.com/SingleStepTests/ProcessorTests
-    git -C ProcessorTests sparse-checkout set 8088/v1
-    python3 convert_singlesteptests.py ProcessorTests/8088/v1 --split
+    python3 fetch.py                  # downloads V2 and runs this; see there
 
     python3 convert_singlesteptests.py <source-dir> [output-dir] [--split] [--first=N]
     python3 convert_singlesteptests.py --show tests/00.t86 701
@@ -66,8 +64,8 @@ of each file. output-dir defaults to `tests` next to this script.
 Every converted opcode file is written flat into output-dir; this repo's
 own split into tests/undocumented/ (see UNDOCUMENTED_OPCODES below) is
 purely this project's own organizational choice for readability, not an
-upstream distinction -- runall.py globs both tests/*.json and
-tests/undocumented/*.json, so a single flat directory works identically as
+upstream distinction -- runall.py globs both tests/*.t86 and
+tests/undocumented/*.t86, so a single flat directory works identically as
 far as the test runner is concerned. Pass --split to reproduce the same
 split this repo uses.
 """
