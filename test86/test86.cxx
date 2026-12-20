@@ -514,6 +514,11 @@ void run_test()
         if ( _reg >= 4 && _reg <= 7 )
             fmask = 0xffef;
     }
+    else if ( opc >= 0x80 && opc <= 0x83 )
+    {
+        if ( 1 == _reg || 4 == _reg || 6 == _reg ) // or, and, xor leave the auxiliary carry flag undefined
+            fmask = 0xffef;
+    }
     else if ( 0xd2 == opc || 0xd3 == opc )
     {
         if ( _reg >= 0 && _reg <= 3 )

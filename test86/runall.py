@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs test86 on every test file, one worker per core, and prints a summary.
 
-    python3 runall.py                   # tests/, tests/undocumented/ and edge_cases/
+    python3 runall.py                   # sample/, tests/, tests/undocumented/ and edge_cases/
     python3 runall.py edge_cases        # only the given folders (and their undocumented/ subfolders)
     python3 runall.py -k D0 -k FF.      # only files whose name contains one of these
 
@@ -12,8 +12,9 @@ tests/*.t86 (~10,000 hardware-validated cases per opcode) are NOT checked into t
 originates from Tom Harte's ProcessorTests project (github.com/TomHarte/ProcessorTests, now
 archived, redirects to github.com/SingleStepTests/ProcessorTests), generated with Folkert van
 Heusden's assistance. Use that repo's 8088/v1 folder; github.com/SingleStepTests/8088 now has
-only v2, a different, incompatible format from newer/different hardware. See
+only v2, from newer/different hardware, which works too. See
 convert_singlesteptests.py in this directory for the clone and convert steps.
+sample/ is checked in, and has the first 1,000 v2 cases per opcode; see sample/README.md.
 edge_cases/ is checked in; see edge_cases/README.md.
 """
 import argparse
@@ -55,13 +56,13 @@ def run(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('folders', nargs='*', help='test folders (default: tests and edge_cases)')
+    ap.add_argument('folders', nargs='*', help='test folders (default: sample, tests and edge_cases)')
     ap.add_argument('-k', action='append', default=[], help='run only files whose name contains this')
     args = ap.parse_args()
 
     if not EXE.exists():
         sys.exit('test86 not found at %s: build it first (ms.sh, or m.bat on Windows)' % EXE)
-    folders = args.folders or [f for f in ('tests', 'edge_cases') if (HERE / f).is_dir()]
+    folders = args.folders or [f for f in ('sample', 'tests', 'edge_cases') if (HERE / f).is_dir()]
     files = test_files(folders, args.k)
     if not files:
         sys.exit('no *.t86 or *.json test files found in %s' % ', '.join(map(str, folders)))

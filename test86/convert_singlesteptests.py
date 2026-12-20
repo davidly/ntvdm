@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Converts the SingleStepTests/8088 v1 JSON test corpus into the compact binary
+Converts the SingleStepTests 8088 JSON test corpus (V1 or V2) into the compact binary
 files (.t86) that test86.cxx reads from tests/ and tests/undocumented/.
 
 Background
@@ -16,10 +16,9 @@ github.com/SingleStepTests/ProcessorTests). The V1 8088 test set used here
 was generated with Folkert van Heusden's assistance and is in that repo's
 8088/v1 folder (325 gzipped files, about 850 MB).
 
-https://github.com/SingleStepTests/8088 now holds only V2, a different and
-INCOMPATIBLE format (produced later with different hardware, a sparse
-per-cycle bus-activity encoding, etc.) -- this script and test86.cxx's
-parser only understand V1.
+https://github.com/SingleStepTests/8088 now holds V2, which was produced later
+with different hardware. This script converts its JSON files too, and test86
+passes them. sample/ holds the first 1,000 tests of each V2 file.
 
 File format
 -----------
@@ -58,10 +57,11 @@ Usage
     git -C ProcessorTests sparse-checkout set 8088/v1
     python3 convert_singlesteptests.py ProcessorTests/8088/v1 --split
 
-    python3 convert_singlesteptests.py <v1-dir> [output-dir] [--split]
+    python3 convert_singlesteptests.py <source-dir> [output-dir] [--split] [--first=N]
     python3 convert_singlesteptests.py --show tests/00.t86 701
-<v1-dir> should contain the upstream *.json.gz (or already decompressed
-*.json) files directly. output-dir defaults to `tests` next to this script.
+<source-dir> should contain the upstream *.json.gz (or already decompressed
+*.json) files directly, or *.t86 files. --first=N keeps only the first N tests
+of each file. output-dir defaults to `tests` next to this script.
 
 Every converted opcode file is written flat into output-dir; this repo's
 own split into tests/undocumented/ (see UNDOCUMENTED_OPCODES below) is
@@ -72,6 +72,7 @@ far as the test runner is concerned. Pass --split to reproduce the same
 split this repo uses.
 """
 import gzip
+import itertools
 import json
 import os
 import re
@@ -89,7 +90,7 @@ UNDOCUMENTED_OPCODES = {
 
 # Upstream test files are named for their opcode, with a ModRM reg field for group opcodes (00, D0.6).
 # v1 also holds metadata.json, which isn't a test file. test86 needs the opcode in the file name too.
-OPCODE_FILE = re.compile(r"^[0-9A-F]{2}(\.[0-7])?\.json(\.gz)?$")
+OPCODE_FILE = re.compile(r"^[0-9A-F]{2}(\.[0-7])?\.(json(\.gz)?|t86)$")
 
 REG_ORDER = ["ax", "bx", "cx", "dx", "cs", "ss", "ds", "es",
              "sp", "bp", "si", "di", "ip", "flags"]
@@ -178,10 +179,13 @@ def decode_file(path):
         raise ValueError("%s has extra data at the end" % path)
 
 
-def convert_file(src_path, dst_path):
-    opener = gzip.open if src_path.endswith(".gz") else open
-    with opener(src_path, "rt") as f:
-        tests = [normalize(t) for t in json.load(f)]
+def convert_file(src_path, dst_path, first=None):
+    if src_path.endswith(".t86"):
+        tests = list(itertools.islice(decode_file(src_path), first))
+    else:
+        opener = gzip.open if src_path.endswith(".gz") else open
+        with opener(src_path, "rt") as f:
+            tests = [normalize(t) for t in json.load(f)[:first]]
     # Write under another name first, so an interrupted run doesn't leave a partial file.
     temp_path = dst_path + ".tmp"
     with open(temp_path, "wb") as f:
@@ -218,6 +222,7 @@ def main():
     dst_dir = args[1] if len(args) > 1 else os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "tests")
     split_undocumented = "--split" in sys.argv
+    first = next((int(a[len("--first="):]) for a in sys.argv if a.startswith("--first=")), None)
 
     os.makedirs(dst_dir, exist_ok=True)
     undoc_dir = os.path.join(dst_dir, "undocumented")
@@ -226,17 +231,17 @@ def main():
 
     src_files = sorted(f for f in os.listdir(src_dir) if OPCODE_FILE.match(f))
     if not src_files:
-        print(f"no opcode .json/.json.gz files found in {src_dir}")
+        print(f"no opcode .json, .json.gz or .t86 files found in {src_dir}")
         sys.exit(1)
 
     jobs = []
     # Each worker holds one file's tests, up to a few hundred MB, so don't use every core.
     with ProcessPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
         for fname in src_files:
-            base = fname[:fname.index(".json")]
+            base = re.sub(r"\.(json(\.gz)?|t86)$", "", fname)
             target_dir = undoc_dir if (split_undocumented and base in UNDOCUMENTED_OPCODES) else dst_dir
             dst_path = os.path.join(target_dir, base + ".t86")
-            jobs.append((fname, dst_path, pool.submit(convert_file, os.path.join(src_dir, fname), dst_path)))
+            jobs.append((fname, dst_path, pool.submit(convert_file, os.path.join(src_dir, fname), dst_path, first)))
         total = 0
         for i, (fname, dst_path, job) in enumerate(jobs, 1):
             total += job.result()
