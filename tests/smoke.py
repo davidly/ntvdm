@@ -215,7 +215,7 @@ def check_cpu(update, work):
     # when it is present) and test86/edge_cases.
     out = python_check(['test86/runall.py'])
     m = re.search(r'(\d+) files, (\d+) passed', out)
-    corpus = (ROOT / 'test86' / 'tests' / '00.json').exists()
+    corpus = any((ROOT / 'test86' / 'tests' / f).exists() for f in ('00.t86', '00.json'))
     return '%s files%s' % (m.group(1) if m else '?', '' if corpus else
                            ' (no SingleStepTests corpus; see test86/convert_singlesteptests.py)')
 

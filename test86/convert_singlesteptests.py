@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Converts the SingleStepTests/8088 v1 JSON test corpus into the format
-test86.cxx expects in tests/ and tests/undocumented/.
+Converts the SingleStepTests/8088 v1 JSON test corpus into the compact binary
+files (.t86) that test86.cxx reads from tests/ and tests/undocumented/.
 
 Background
 ----------
 tests/ and tests/undocumented/ hold ~10,000 hardware-validated before/after
 test cases per opcode. That data is not checked into this repo (see
-.gitignore -- it's several GB) and has to be fetched and converted
+.gitignore -- it's about 140 MB, or 2.4 GB as JSON) and has to be fetched and converted
 separately; this script does the conversion.
 
 The original source of this data is Tom Harte's ProcessorTests project
@@ -21,21 +21,36 @@ INCOMPATIBLE format (produced later with different hardware, a sparse
 per-cycle bus-activity encoding, etc.) -- this script and test86.cxx's
 parser only understand V1.
 
-What needs to change
----------------------
-test86.cxx's hand-rolled parser (see run_test() in test86.cxx) expects a
-*complete* snapshot: `final.regs` must list every register (unchanged ones
-repeated from `initial.regs`), `final.ram` must list every address
-`initial.ram` touched (unchanged ones repeated), and each test needs a
-`test_hash` field. The ProcessorTests copy of V1 is already in that form.
-Some copies of V1 use a *sparse* diff format instead, where `final` lists
-only what changed and each test has a `hash`/`idx` pair; this script fills
-those in.
+File format
+-----------
+JSON took about 770 bytes per test, mostly field names, numbers as text, and
+registers and RAM that the instruction didn't change. A .t86 file holds the
+same tests in about 47. All numbers are little-endian:
 
-This also drops the upstream `cycles` bus-activity trace (never read by
-test86.cxx) to keep the converted files far smaller and faster to produce --
-with it, the 10,000-tests-per-opcode files run tens of megabytes each. Pass
---keep-cycles to preserve it byte-for-byte instead, if you want that.
+    "T86", 1        magic and version
+    u32             number of tests, followed by that many of:
+
+    u16 x 14        initial registers, in REG_ORDER
+    u8              low 5 bits: instruction length including prefixes;
+                    high 3 bits: how many NOPs follow it
+    u8 x length     the instruction, which starts at cs:ip
+    runs            the rest of the initial RAM
+    u16             which registers changed: bit n is REG_ORDER[n]
+    u16 x changed   their final values, in REG_ORDER
+    runs            the RAM that changed, including addresses that were written but
+                    aren't in the initial RAM
+
+    runs is a u16 count, then for each run of consecutive addresses a u24
+    address, a u8 length, and that many bytes.
+
+As in the JSON, a file's name starts with its opcode, which test86 relies on.
+Names, hashes, bus cycles and the (always empty) queue aren't kept: test86
+reports failures by test number and disassembles the instruction. Test n is the
+nth test of the JSON file. --show prints one.
+
+Upstream has two forms of V1: some copies repeat unchanged registers and RAM in
+`final`, and some list only what changed. Both work. Every file is decoded
+again after it is written and compared with the JSON.
 
 Usage
 -----
@@ -43,8 +58,8 @@ Usage
     git -C ProcessorTests sparse-checkout set 8088/v1
     python3 convert_singlesteptests.py ProcessorTests/8088/v1 --split
 
-    python3 convert_singlesteptests.py <v1-dir> [output-dir] [--split] [--keep-cycles]
-
+    python3 convert_singlesteptests.py <v1-dir> [output-dir] [--split]
+    python3 convert_singlesteptests.py --show tests/00.t86 701
 <v1-dir> should contain the upstream *.json.gz (or already decompressed
 *.json) files directly. output-dir defaults to `tests` next to this script.
 
@@ -57,12 +72,12 @@ far as the test runner is concerned. Pass --split to reproduce the same
 split this repo uses.
 """
 import gzip
-import hashlib
 import json
 import os
 import re
-import shutil
+import struct
 import sys
+from concurrent.futures import ProcessPoolExecutor
 
 # The subset of opcode files this repo happens to keep separate in
 # tests/undocumented/ purely for readability -- not an upstream distinction.
@@ -80,45 +95,115 @@ REG_ORDER = ["ax", "bx", "cx", "dx", "cs", "ss", "ds", "es",
              "sp", "bp", "si", "di", "ip", "flags"]
 
 
-def expand_test(test, keep_cycles):
-    initial = test["initial"]
-    final = test["final"]
-
-    full_regs = {k: initial["regs"][k] for k in REG_ORDER}
-    full_regs.update(final["regs"])
-
-    ram_values = dict(initial["ram"])
-    ram_values.update(final["ram"])
-    full_ram = [[addr, ram_values[addr]] for addr, _ in initial["ram"]]
-
-    out = {
-        "name": test["name"],
-        "bytes": test["bytes"],
-        "initial": initial,
-        "final": {
-            "regs": full_regs,
-            "ram": full_ram,
-            "queue": final["queue"],
-        },
-        "cycles": test["cycles"] if keep_cycles else [],
-        # test86.cxx never verifies this value against anything -- it's only
-        # ever printed in failure/log messages -- so a fresh hash derived
-        # from the upstream one is fine; it doesn't need to match upstream's
-        # own sha1 "hash" byte-for-byte.
-        "test_hash": test.get("test_hash") or hashlib.sha256(test["hash"].encode()).hexdigest(),
-    }
-    return out
+MAGIC = b"T86\x01"
+NOP = 0x90
 
 
-def convert_file(src_path, dst_path, keep_cycles):
+def code_address(regs, offset):
+    return ((regs["cs"] << 4) + ((regs["ip"] + offset) & 0xffff)) & 0xfffff
+
+
+def normalize(test):
+    """The parts of a JSON test that are kept: (initial regs, final regs, bytes, initial ram, final ram)."""
+    initial, final = test["initial"], test["final"]
+    regs = {r: initial["regs"][r] for r in REG_ORDER}
+    ram = {addr: value for addr, value in initial["ram"]}
+    final_ram = {addr: value for addr, value in final["ram"]}
+    return regs, {**regs, **final["regs"]}, list(test["bytes"]), ram, {**ram, **final_ram}
+
+
+def encode_runs(ram):
+    runs = []
+    for addr, value in sorted(ram.items()):
+        if runs and addr == runs[-1][0] + len(runs[-1][1]) and len(runs[-1][1]) < 255:
+            runs[-1][1].append(value)
+        else:
+            runs.append((addr, bytearray([value])))
+    return struct.pack("<H", len(runs)) + b"".join(
+        struct.pack("<I", addr)[:3] + bytes([len(values)]) + values for addr, values in runs)
+
+
+def encode_test(regs, final_regs, code, ram, final_ram):
+    rest = dict(ram)
+    for i, value in enumerate(code):
+        if rest.pop(code_address(regs, i), None) != value:
+            raise ValueError("the instruction isn't in ram at cs:ip")
+    nops = 0
+    while nops < 7 and rest.get(code_address(regs, len(code) + nops)) == NOP:
+        del rest[code_address(regs, len(code) + nops)]
+        nops += 1
+    if len(code) > 31:
+        raise ValueError("instruction too long")
+    changed = [n for n, r in enumerate(REG_ORDER) if final_regs[r] != regs[r]]
+    return b"".join([
+        struct.pack("<14H", *(regs[r] for r in REG_ORDER)),
+        bytes([len(code) | nops << 5]), bytes(code), encode_runs(rest),
+        struct.pack("<H", sum(1 << n for n in changed)),
+        b"".join(struct.pack("<H", final_regs[REG_ORDER[n]]) for n in changed),
+        encode_runs({addr: value for addr, value in final_ram.items() if ram.get(addr) != value})])
+
+
+def decode_file(path):
+    """Yields each test in a .t86 file in the form normalize() returns."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != MAGIC:
+        raise ValueError("%s isn't a .t86 file" % path)
+    pos = 8
+
+    def take(fmt):
+        nonlocal pos
+        values = struct.unpack_from("<" + fmt, data, pos)
+        pos += struct.calcsize("<" + fmt)
+        return values
+
+    def take_runs():
+        ram = {}
+        for _ in range(take("H")[0]):
+            low, high, length = take("HBB")
+            for i, value in enumerate(take("%dB" % length)):
+                ram[(high << 16 | low) + i] = value
+        return ram
+
+    for _ in range(struct.unpack_from("<I", data, 4)[0]):
+        regs = dict(zip(REG_ORDER, take("14H")))
+        lengths = take("B")[0]
+        code = list(take("%dB" % (lengths & 31)))
+        ram = {code_address(regs, i): value for i, value in enumerate(code + [NOP] * (lengths >> 5))}
+        ram.update(take_runs())
+        changed = take("H")[0]
+        final_regs = {r: take("H")[0] if changed >> n & 1 else regs[r] for n, r in enumerate(REG_ORDER)}
+        yield regs, final_regs, code, ram, {**ram, **take_runs()}
+    if pos != len(data):
+        raise ValueError("%s has extra data at the end" % path)
+
+
+def convert_file(src_path, dst_path):
     opener = gzip.open if src_path.endswith(".gz") else open
     with opener(src_path, "rt") as f:
-        tests = json.load(f)
-    converted = [expand_test(t, keep_cycles) for t in tests]
-    with open(dst_path, "w") as f:
-        json.dump(converted, f)  # no indent: test86.cxx's parser needs each
-        # [addr, val] ram pair on one line (a single space after the comma),
-        # which json.dump's compact default separators produce naturally.
+        tests = [normalize(t) for t in json.load(f)]
+    # Write under another name first, so an interrupted run doesn't leave a partial file.
+    temp_path = dst_path + ".tmp"
+    with open(temp_path, "wb") as f:
+        f.write(MAGIC + struct.pack("<I", len(tests)))
+        for t in tests:
+            f.write(encode_test(*t))
+    if list(decode_file(temp_path)) != tests:
+        raise ValueError("%s doesn't decode back to %s" % (temp_path, src_path))
+    os.replace(temp_path, dst_path)
+    return len(tests)
+
+
+def show(path, number):
+    for n, (regs, final_regs, code, ram, final_ram) in enumerate(decode_file(path), 1):
+        if n == number:
+            print(json.dumps({
+                "bytes": code,
+                "initial": {"regs": regs, "ram": sorted(ram.items())},
+                "changed": {"regs": {r: v for r, v in final_regs.items() if v != regs[r]},
+                            "ram": sorted((a, v) for a, v in final_ram.items() if v != ram.get(a))}}))
+            return
+    sys.exit("%s has no test %d" % (path, number))
 
 
 def main():
@@ -126,10 +211,12 @@ def main():
     if not args:
         print(__doc__)
         sys.exit(1)
+    if "--show" in sys.argv:
+        show(args[0], int(args[1]) if len(args) > 1 else 1)
+        return
     src_dir = args[0]
     dst_dir = args[1] if len(args) > 1 else os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "tests")
-    keep_cycles = "--keep-cycles" in sys.argv
     split_undocumented = "--split" in sys.argv
 
     os.makedirs(dst_dir, exist_ok=True)
@@ -142,14 +229,20 @@ def main():
         print(f"no opcode .json/.json.gz files found in {src_dir}")
         sys.exit(1)
 
-    for i, fname in enumerate(src_files, 1):
-        base = fname[:-len(".json.gz")] if fname.endswith(".json.gz") else fname[:-len(".json")]
-        target_dir = undoc_dir if (split_undocumented and base in UNDOCUMENTED_OPCODES) else dst_dir
-        dst_path = os.path.join(target_dir, base + ".json")
-        print(f"[{i}/{len(src_files)}] {fname} -> {dst_path}")
-        convert_file(os.path.join(src_dir, fname), dst_path, keep_cycles)
+    jobs = []
+    # Each worker holds one file's tests, up to a few hundred MB, so don't use every core.
+    with ProcessPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+        for fname in src_files:
+            base = fname[:fname.index(".json")]
+            target_dir = undoc_dir if (split_undocumented and base in UNDOCUMENTED_OPCODES) else dst_dir
+            dst_path = os.path.join(target_dir, base + ".t86")
+            jobs.append((fname, dst_path, pool.submit(convert_file, os.path.join(src_dir, fname), dst_path)))
+        total = 0
+        for i, (fname, dst_path, job) in enumerate(jobs, 1):
+            total += job.result()
+            print(f"[{i}/{len(jobs)}] {fname} -> {dst_path}", flush=True)
 
-    print(f"done: {len(src_files)} files written under {dst_dir}")
+    print(f"done: {len(jobs)} files, {total} tests written under {dst_dir}")
 
 
 if __name__ == "__main__":

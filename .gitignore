@@ -5,9 +5,10 @@ msc_v3/gc.OBJ
 msc_v3/GC.EXE
 
 # test86: exclude the large third-party SingleStepTests/ProcessorTests JSON corpus
-# (9+ GB total, several files over GitHub's 100MB hard push limit on their own --
+# (about 140 MB as .t86 files from convert_singlesteptests.py, and several GB as JSON --
 # see https://github.com/TomHarte/ProcessorTests, referenced in i8086.cxx). Keep the
 # small hand-written regression tests and the opcode-status manifest tracked.
+test86/tests/*.t86
 test86/tests/*.json
 !test86/tests/A1_wraptest.json
 !test86/tests/89_wraptest.json

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs test86 on every JSON test file, one worker per core, and prints a summary.
+"""Runs test86 on every test file, one worker per core, and prints a summary.
 
     python3 runall.py                   # tests/, tests/undocumented/ and edge_cases/
     python3 runall.py edge_cases        # only the given folders (and their undocumented/ subfolders)
@@ -7,8 +7,8 @@
 
 Exits with the number of failed files (0 if all passed, at most 255).
 
-tests/*.json (~10,000 hardware-validated cases per opcode) are NOT checked into this repo
-(several GB -- see .gitignore) and must be fetched and converted separately. That corpus
+tests/*.t86 (~10,000 hardware-validated cases per opcode) are NOT checked into this repo
+(about 140 MB -- see .gitignore) and must be fetched and converted separately. That corpus
 originates from Tom Harte's ProcessorTests project (github.com/TomHarte/ProcessorTests, now
 archived, redirects to github.com/SingleStepTests/ProcessorTests), generated with Folkert van
 Heusden's assistance. Use that repo's 8088/v1 folder; github.com/SingleStepTests/8088 now has
@@ -38,7 +38,10 @@ def test_files(folders, filters):
             sys.exit('test folder not found: %s' % folder)
         for d in (folder, folder / 'undocumented'):
             if d.is_dir():
-                files += sorted(d.glob('*.json'))
+                # The corpus is .t86; the edge cases are JSON. If a file has both forms, run the .t86.
+                binary = sorted(d.glob('*.t86'))
+                stems = {f.stem for f in binary}
+                files += binary + [f for f in sorted(d.glob('*.json')) if f.stem not in stems]
     if filters:
         files = [f for f in files if any(k in f.name for k in filters)]
     return files
@@ -61,7 +64,7 @@ def main():
     folders = args.folders or [f for f in ('tests', 'edge_cases') if (HERE / f).is_dir()]
     files = test_files(folders, args.k)
     if not files:
-        sys.exit('no *.json test files found in %s' % ', '.join(map(str, folders)))
+        sys.exit('no *.t86 or *.json test files found in %s' % ', '.join(map(str, folders)))
 
     workers = os.cpu_count() or 1
     start = time.time()
