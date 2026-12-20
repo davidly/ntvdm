@@ -6,7 +6,7 @@
 
 Checks:
   programs   prebuilt sample programs in this repo (Turbo Pascal 3, MSC 1), output compared to baselines
-  build      compile, link and run with MSC 1, MSC 3 and TASM from this repo
+  build      compile, link and run with MSC 1, MSC 3, TASM and QuickBASIC 7.1 from this repo
   x87        tests/test_8087.py (without the dos_compilers tests) and a sample of the test87 vectors
   dos        tests/test_dos_handles.py and tests/test_timer_registers.py
   cpu        test86/runall.py: the edge cases, plus the SingleStepTests corpus when it has been
@@ -121,6 +121,15 @@ BUILDS = [
       ['LINK', 'TTT,TTT,TTT,LIB\\SLIBFP+LIB\\SLIBC+LIB\\EM;']], 'TTT.EXE'),
     ('tasm', [('tasm/Tasm.exe', 'TASM.EXE'), ('tasm/Tlink.exe', 'TLINK.EXE'), ('tests/smoke.asm', 'SMOKE.ASM')],
      [['TASM', 'SMOKE.ASM'], ['TLINK', 'SMOKE.OBJ']], 'SMOKE.EXE'),
+] + [
+    # BC can't load itself unless the build folder is mapped to C:\ with -r.
+    ('qbx_' + name.lower(),
+     [('qbx/BC.EXE', 'BC.EXE'), ('qbx/LINK.EXE', 'LINK.EXE'), ('qbx/BCL71ENR.LIB', 'BCL71ENR.LIB'),
+      ('qbx/%s.BAS' % name, name + '.BAS')],
+     [['-r:.', 'BC', name + '.BAS', name + '.OBJ', name + '.LST', '/O'],
+      ['-r:.', 'LINK', '%s,,%s,,,;' % (name, name)]],
+     name + '.EXE')
+    for name in ('E', 'SIEVE', 'TTT')
 ]
 
 
