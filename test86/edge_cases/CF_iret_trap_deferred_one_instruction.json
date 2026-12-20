@@ -4,6 +4,7 @@
     "bytes": [
       207
     ],
+    "steps": 3,
     "initial": {
       "regs": {
         "ax": 0,

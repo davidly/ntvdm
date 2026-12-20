@@ -158,25 +158,43 @@ static const char * render_flags( uint16_t flags, char * acflags )
     return acflags;
 } //render_flags
 
-int ends_with( const char * str, const char * end )
+// The number of instruction bytes in a test's "bytes" array.
+
+uint16_t count_bytes( char * p )
 {
-    size_t len = strlen( str );
-    size_t lenend = strlen( end );
+    char * pb = find_char( find_field( p, "\"bytes\"" ), '[' );
+    char * pend = find_char( pb, ']' );
+    uint16_t count = 1;
+    for ( ; pb < pend; pb++ )
+        if ( ',' == *pb )
+            count++;
+    return count;
+} //count_bytes
 
-    if ( len < lenend )
-        return false;
+// The corpus records an ip for some IDIV tests that isn't where the instruction left it:
+//   - with a REP/REPNE prefix and no divide error, the ip of the IDIV itself rather than the next instruction
+//   - for byte IDIV with a divide error and no REP/REPNE prefix, the handler's address plus the IDIV's length
+// This holds for every F6.7 and F7.7 test. IDIV can't really finish at either address, so return the real
+// one, which lets the caller compare ip exactly. vector_ip and vector_cs are interrupt 0's handler.
 
-    return !_stricmp( str + len - lenend, end );
-} //ends_with
+uint16_t correct_idiv_ip( uint16_t recorded_ip, uint16_t recorded_cs, uint16_t start_ip, uint16_t length,
+                          bool byte_idiv, bool rep, uint16_t vector_ip, uint16_t vector_cs )
+{
+    uint16_t next_ip = start_ip + length;
+    if ( rep && recorded_ip == start_ip )
+        return next_ip;
+
+    if ( byte_idiv && !rep && recorded_ip != next_ip && recorded_cs == vector_cs &&
+         recorded_ip == (uint16_t) ( vector_ip + length ) )
+        return vector_ip;
+
+    return recorded_ip;
+} //correct_idiv_ip
 
 void run_test( char * p )
 {
     cpu.reset();
     g_hardExitHit = false;
-
-    // F6.7 idiv tests assume RAM is initialized to zero. otherwise this memset takes >50% of overall runtime
-    if ( ends_with( pfilename, "F6.7.JSON" ) )
-        memset( memory, 0, sizeof( memory ) );
 
     // find the basename: last of '\', '/', or ':' (Windows path, Unix path, or drive letter)
     const char * popc = strrchr( pfilename, '\\' );
@@ -229,7 +247,8 @@ void run_test( char * p )
         pram = find_char( 1 + pram, '[' );
     }
 
-    uint16_t finalIP = find_u16( pqueue, "ip", 5 );
+    char * pfinal = find_field( p, "final" );
+    uint16_t finalIP = find_u16( find_field( pfinal, "regs" ), "ip", 5 );
 
     // real 8086 instructions are at most a handful of bytes (prefixes + opcode + modrm + displacement +
     // immediate); 32 is a generous upper bound. bail loudly rather than scanning off into the weeds forever
@@ -238,6 +257,7 @@ void run_test( char * p )
     const int max_opcode_scan = 32;
     int offset = 0;
     bool found_opc = false;
+    bool rep = false;
     for ( ; offset < max_opcode_scan; offset++ )
     {
         uint8_t first_opc = cpu.mbyte( cpu.get_cs(), cpu.get_ip() + offset );
@@ -248,41 +268,31 @@ void run_test( char * p )
             found_opc = true;
             break;
         }
+        if ( 0xf2 == first_opc || 0xf3 == first_opc )
+            rep = true;
     }
     if ( !found_opc )
         fail( "couldn't find opcode %02x within %d bytes of cs:ip in test %s\n", opc, max_opcode_scan, acname );
 
-    uint64_t cycles = 0;
-    do
-    {
-        cycles += cpu.emulate( 1 );
-        if ( g_hardExitHit )
-            break; // already counted as a failure in i8086_hard_exit(); don't also spin to the timeout below
+    if ( ( 0xf6 == opc || 0xf7 == opc ) && 7 == _reg )
+        finalIP = correct_idiv_ip( finalIP, find_u16( find_field( pfinal, "regs" ), "cs", 5 ), startIP, count_bytes( p ),
+                                   0xf6 == opc, rep, cpu.mword( 0, 0 ), cpu.mword( 0, 2 ) );
 
-        if ( cycles > 1000000 )
-        {
-            fail_test( "executed %llu cycles and the ip still isn't the final ip\n", cycles );
-            break;
-        }
+    // Run exactly one instruction (including any prefixes and repeats), so that stopping in the wrong place
+    // is a failure. A test that needs more has a "steps" field; only some in edge_cases do.
 
-        if ( startIP == finalIP ) // a single-step test where before/after ip coincide; one emulate(1) above already ran it
-            break;
+    int steps = 1;
+    char * ptestend = find_field( p, "test_hash" );
+    char saved = *ptestend;
+    *ptestend = 0; // look only in this test, not through the rest of the file
+    char * psteps = strstr( p, "\"steps\": " );
+    if ( psteps )
+        steps = atou16( psteps + 9 );
+    *ptestend = saved;
 
-        // Divide-error (and other exception) tests provide only a single NOP byte at the vector
-        // target (e.g. 0000:0400) as filler in "initial.ram", with everything past it defaulting
-        // to zero. Zero decodes as a real 2-byte instruction (ADD [BX+SI],AL), so once execution
-        // runs past that single NOP it steps by 2 through odd addresses (401, 403, 405, ...) and
-        // can mathematically never land exactly on an even finalIP like 0x402 or 0x404. Verified by
-        // instruction trace: the CPU dispatches to the vector correctly and decodes what's actually
-        // in memory correctly -- this isn't an emulator bug, it's the test JSON not supplying enough
-        // filler to reproduce its own recorded final ip exactly. Accept landing one NOP short.
-        if ( 0 == cpu.get_cs() && 0x401 == cpu.get_ip() && ( 0x402 == finalIP || 0x403 == finalIP || 0x404 == finalIP ) )
-            break;
-    } while ( cpu.get_ip() != finalIP );
+    for ( int i = 0; i < steps && !g_hardExitHit; i++ ) // a hard exit was already counted as a failure
+        cpu.emulate( 1 );
 
-    //printf( "cycles executed: %llu\n", cycles );
-
-    char * pfinal = find_field( p, "final" );
     pregs = find_field( pfinal, "regs" );
 
     uint16_t expected;
@@ -322,16 +332,8 @@ void run_test( char * p )
     expected = find_u16( pregs, "di", 5 );
     if ( cpu.get_di() != expected )
         fail_test( "di doesn't match, %u = %04x found, %u = %04x expected\n", cpu.get_di(), cpu.get_di(), expected, expected );
-    expected = find_u16( pregs, "ip", 5 );
-    if ( cpu.get_ip() != expected )
-    {
-        // see the matching comment on the cycle loop above: landing one NOP short of the vector
-        // target's fill pattern is a known, verified test-data artifact, not an emulator bug.
-        bool acceptable_vector_landing = ( 0 == cpu.get_cs() && 0x401 == cpu.get_ip() &&
-                                            ( 0x402 == finalIP || 0x403 == finalIP || 0x404 == finalIP ) );
-        if ( startIP != finalIP && !acceptable_vector_landing )
-            fail_test( "ip doesn't match, %u = %04x found, %u = %04x expected\n", cpu.get_ip(), cpu.get_ip(), expected, expected );
-    }
+    if ( cpu.get_ip() != finalIP )
+        fail_test( "ip doesn't match, %u = %04x found, %u = %04x expected\n", cpu.get_ip(), cpu.get_ip(), finalIP, finalIP );
 
     uint16_t flags_found = cpu.get_flags();
     uint16_t flags_expected = find_u16( pregs, "flags", 8 );

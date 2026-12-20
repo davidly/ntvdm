@@ -518,7 +518,7 @@ TESTS = []  # list of (opcode_hex, slug, test_dict)
 
 
 def add_test(opcode_hex, slug, name, byte_list, initial_regs, initial_ram,
-             final_regs, final_ram):
+             final_regs, final_ram, steps=1):
     # test86.cxx copies "name" into a fixed 100-byte acname[] buffer and fails
     # loudly if it doesn't fit -- see README.md for the full rationale instead.
     if len(name) >= 100:
@@ -540,6 +540,9 @@ def add_test(opcode_hex, slug, name, byte_list, initial_regs, initial_ram,
         "cycles": [],
         "test_hash": test_hash,
     }
+    # test86.cxx runs one instruction per test unless told otherwise.
+    if steps != 1:
+        test = {"name": name, "bytes": byte_list, "steps": steps, **test}
     TESTS.append((opcode_hex, slug, test))
 
 
@@ -1531,7 +1534,7 @@ def t_cf_iret_trap_deferred_one_instruction():
             ivt + trap_pushes)
     add_test("CF", "iret_trap_deferred_one_instruction",
               "iret setting tf=1 (was 0): next instr runs, the one after traps first",
-              bytes_, ir, iram, fr, fram)
+              bytes_, ir, iram, fr, fram, steps=3)  # iret, nop, trap + handler's nop
 
 
 # =====================================================================
