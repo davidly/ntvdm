@@ -1991,6 +1991,81 @@ def t_c0_aliases_ret_imm16():
 
 # =====================================================================
 
+# =====================================================================
+# Memory operands that wrap at the end of a segment which also crosses 1MB,
+# and far pointers that wrap between their ip and cs words.
+# =====================================================================
+
+def t_d3_shr_mem_wrap_past_1mb():
+    cs, ip = 0, 0
+    ds, bx = 0xF81D, 0xFFFF  # low byte at physical 0x081CF, high byte at 0xF81D0
+    memval = 0xA5C3
+    bytes_ = [0xD3, 0x2F]  # mod=00 reg=101(/5 shr) rm=111(bx)
+    f = Flags()
+    newval = shr16(f, memval, 1)
+    ir = regs(ds=ds, bx=bx, cx=1, cs=cs, ip=ip)
+    fr = regs(ds=ds, bx=bx, cx=1, cs=cs, ip=ip + len(bytes_), flags=f.to_int())
+    lo_addr, hi_addr = phys(ds, 0xFFFF), phys(ds, 0x0000)
+    iram = code_ram(cs, ip, bytes_) + [(lo_addr, lo(memval)), (hi_addr, hi(memval))]
+    fram = code_ram(cs, ip, bytes_) + [(lo_addr, lo(newval)), (hi_addr, hi(newval))]
+    add_test("D3", "shr_mem_wrap_past_1mb",
+              "shr word [bx], cl at F81D:FFFF: low byte is below 1MB's wrap, high byte above it",
+              bytes_, ir, iram, fr, fram)
+
+
+def far_pointer_ram(seg, off, target_ip, target_cs):
+    return [(phys(seg, w16(off + i)), b) for i, b in
+            enumerate([lo(target_ip), hi(target_ip), lo(target_cs), hi(target_cs)])]
+
+
+def t_ff_call_far_pointer_wrap():
+    cs, ip = 0, 0
+    ds, bx = 0x1000, 0xFFFE  # ip at 1000:FFFE, cs at 1000:0000
+    ss, sp0 = 0x2000, 0x0010
+    new_cs, new_ip = 0x1234, 0x5678
+    bytes_ = [0xFF, 0x1F]  # mod=00 reg=011(/3 call far) rm=111(bx)
+    src = far_pointer_ram(ds, bx, new_ip, new_cs)
+    sp1, push_cs = sim_push(ss, sp0, cs)
+    sp2, push_ip = sim_push(ss, sp1, w16(ip + len(bytes_)))
+    ir = regs(ds=ds, bx=bx, ss=ss, sp=sp0, cs=cs, ip=ip)
+    fr = regs(ds=ds, bx=bx, ss=ss, sp=sp2, cs=new_cs, ip=new_ip)
+    iram = code_ram(cs, ip, bytes_) + src
+    fram = code_ram(cs, ip, bytes_) + src + push_cs + push_ip
+    add_test("FF", "call_far_pointer_wrap",
+              "call far [bx] with the pointer at 0xFFFE: cs comes from offset 0",
+              bytes_, ir, iram, fr, fram)
+
+
+def t_ff_jmp_far_pointer_wrap_past_1mb():
+    cs, ip = 0, 0
+    ds, bx = 0xF81D, 0xFFFE  # ip at physical 0x081CE, cs at 0xF81D0
+    new_cs, new_ip = 0x1234, 0x5678
+    bytes_ = [0xFF, 0x2F]  # mod=00 reg=101(/5 jmp far) rm=111(bx)
+    src = far_pointer_ram(ds, bx, new_ip, new_cs)
+    ir = regs(ds=ds, bx=bx, cs=cs, ip=ip)
+    fr = regs(ds=ds, bx=bx, cs=new_cs, ip=new_ip)
+    iram = code_ram(cs, ip, bytes_) + src
+    fram = code_ram(cs, ip, bytes_) + src
+    add_test("FF", "jmp_far_pointer_wrap_past_1mb",
+              "jmp far [bx] with the pointer at F81D:FFFE: cs comes from F81D:0000",
+              bytes_, ir, iram, fr, fram)
+
+
+def t_c4_les_pointer_wrap_at_1mb():
+    cs, ip = 0, 0
+    ds, bx = 0xF000, 0xFFFE  # the segment ends exactly at 1MB; es must not come from physical 0
+    new_es, new_ax = 0x1234, 0x5678
+    bytes_ = [0xC4, 0x07]  # mod=00 reg=000(ax) rm=111(bx)
+    src = far_pointer_ram(ds, bx, new_ax, new_es)
+    ir = regs(ds=ds, bx=bx, cs=cs, ip=ip)
+    fr = regs(ax=new_ax, es=new_es, ds=ds, bx=bx, cs=cs, ip=ip + len(bytes_))
+    iram = code_ram(cs, ip, bytes_) + src
+    fram = code_ram(cs, ip, bytes_) + src
+    add_test("C4", "les_pointer_wrap_at_1mb",
+              "les ax, [bx] with the pointer at F000:FFFE: es comes from F000:0000",
+              bytes_, ir, iram, fr, fram)
+
+
 def main():
     for fn in [
         t_89_mod1_disp8_wrap, t_8b_mod2_disp16_wrap, t_87_xchg_bx_wrap,
@@ -2034,6 +2109,8 @@ def main():
         t_d2_shr_bl_cl9_preserves_cf_of, t_d3_shr_ax_cl17_preserves_cf_of,
         t_d2_ror_bl_cl9_equals_cl1, t_d2_rcr_bl_cl9_full_period,
         t_c0_aliases_ret_imm16,
+        t_d3_shr_mem_wrap_past_1mb, t_ff_call_far_pointer_wrap,
+        t_ff_jmp_far_pointer_wrap_past_1mb, t_c4_les_pointer_wrap_at_1mb,
     ]:
         fn()
 

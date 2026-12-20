@@ -1,0 +1,58 @@
+[
+  {
+    "name": "shr word [bx], cl at F81D:FFFF: low byte is below 1MB's wrap, high byte above it",
+    "bytes": [211, 47],
+    "initial": {
+      "regs": {
+        "ax": 0,
+        "bx": 65535,
+        "cx": 1,
+        "dx": 0,
+        "cs": 0,
+        "ss": 0,
+        "ds": 63517,
+        "es": 0,
+        "sp": 0,
+        "bp": 0,
+        "si": 0,
+        "di": 0,
+        "ip": 0,
+        "flags": 61442
+      },
+      "ram": [
+        [0, 211],
+        [1, 47],
+        [33231, 195],
+        [1016272, 165]
+      ],
+      "queue": []
+    },
+    "final": {
+      "regs": {
+        "ax": 0,
+        "bx": 65535,
+        "cx": 1,
+        "dx": 0,
+        "cs": 0,
+        "ss": 0,
+        "ds": 63517,
+        "es": 0,
+        "sp": 0,
+        "bp": 0,
+        "si": 0,
+        "di": 0,
+        "ip": 2,
+        "flags": 63495
+      },
+      "ram": [
+        [0, 211],
+        [1, 47],
+        [33231, 225],
+        [1016272, 82]
+      ],
+      "queue": []
+    },
+    "cycles": [],
+    "test_hash": "manual_D3_shr_mem_wrap_past_1mb000000000000000000000000000000000"
+  }
+]

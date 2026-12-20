@@ -1113,7 +1113,7 @@ not_inlined bool i8086::op_ff()
         uint16_t save_cs = cs; // temporary variables required because push() may overwrite data in pdata[]
         uint16_t save_ip = ip + _bc + 1;
         ip = read_word( pdata );
-        cs = read_word( pdata + 1 );
+        cs = read_word( add_two_wrap( pdata ) );
         push( save_cs );
         push( save_ip );
         return true;
@@ -1130,7 +1130,7 @@ not_inlined bool i8086::op_ff()
         AddCycles( 22 );
         uint16_t * pdata = get_rm_ptr16();
         ip = read_word( pdata );
-        cs = read_word( pdata + 1 );
+        cs = read_word( add_two_wrap( pdata ) );
         return true;
     }
     else if ( 6 == _reg || ( I8086_UNDOCUMENTED && ( 7 == _reg ) ) ) // push mem16
@@ -2131,3 +2131,34 @@ _all_done:
     fpu_interrupt_due = fpu_interrupt_due > cycles ? fpu_interrupt_due - cycles : 0;
     return cycles;
 } //emulate
+
+not_inlined uint16_t * i8086::add_two_wrap( uint16_t * p )
+{
+    // _effective_offset must always advance by 2 (with wraparound) to track the true
+    // offset of the word p now points at -- read_word/write_word rely on it being
+    // accurate to detect their own wrap case. Compute the offset-wrap condition from
+    // the old value first, since it reflects where p started, not where it ends up.
+    bool offset_wraps = ( 0xfffe == _effective_offset || 0xffff == _effective_offset );
+    _effective_offset += 2;
+
+    p = (uint16_t *) ( (uint8_t *) p + 2 );
+    uint8_t * beyond = memory + 1024 * 1024;
+
+    if ( offset_wraps ) // check this first because the segment may also cross 1MB
+    {
+        tracer.Trace( "_effective_offset in add_two_wrap wrapped to %04x, p start is %p\n", _effective_offset, p );
+        p = (uint16_t *) ( memory + ( ( (uint8_t *) p - memory - 65536 ) & 0xfffff ) );
+    }
+    else if ( (uint8_t *) p == beyond )
+    {
+        tracer.Trace( "wrapped back to start of memory in add_two_wrap\n" );
+        p = (uint16_t *) memory;
+    }
+    else if ( (uint8_t *) p == ( beyond + 1 ) )
+    {
+        tracer.Trace( "wrapped back to start of memory plus one in add_two_wrap\n" );
+        p = (uint16_t *) ( memory + 1 );
+    }
+
+    return p;
+} //add_two_wrap

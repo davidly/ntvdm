@@ -416,14 +416,15 @@ struct i8086
     } //is_guest_memory
 #endif
 
+    // A word at offset 0xffff has its second byte at offset 0 of the segment. That's 65535 bytes before p,
+    // or on the other side of 1MB if the segment wraps there, hence the mask.
+
     uint16_t read_word( void * p )
     {
         if ( 0xffff == _effective_offset )
         {
-            uint8_t *pb = (uint8_t *) p;
-            uint16_t lo = (uint16_t) * pb;
-            uint16_t hi = (uint16_t) * ( pb - 65535 );
-            return ( hi << 8 ) | lo;
+            uint8_t * pb = (uint8_t *) p;
+            return (uint16_t) ( pb[ 0 ] | ( memory[ ( pb - memory - 65535 ) & 0xfffff ] << 8 ) );
         }
 
 #ifdef TARGET_BIG_ENDIAN
@@ -437,9 +438,9 @@ struct i8086
     {
         if ( 0xffff == _effective_offset )
         {
-            uint8_t *pb = (uint8_t *) p;
-            *pb = (uint8_t) ( val & 0xff );
-            * ( pb - 65535 ) = (uint8_t) ( val >> 8 );
+            uint8_t * pb = (uint8_t *) p;
+            pb[ 0 ] = (uint8_t) val;
+            memory[ ( pb - memory - 65535 ) & 0xfffff ] = (uint8_t) ( val >> 8 );
             return;
         }
 
@@ -453,37 +454,7 @@ struct i8086
         write_unaligned_word( p, val );
     } //write_word
 
-    uint16_t * add_two_wrap( uint16_t * p )
-    {
-        // _effective_offset must always advance by 2 (with wraparound) to track the true
-        // offset of the word p now points at -- read_word/write_word rely on it being
-        // accurate to detect their own wrap case. Compute the offset-wrap condition from
-        // the old value first, since it reflects where p started, not where it ends up.
-        bool offset_wraps = ( 0xfffe == _effective_offset || 0xffff == _effective_offset );
-        _effective_offset += 2;
-
-        p = (uint16_t *) ( (uint8_t *) p + 2 );
-        uint8_t * beyond = memory + 1024 * 1024;
-
-        if ( (uint8_t *) p == beyond )
-        {
-            tracer.Trace( "wrapped back to start of memory in add_two_wrap\n" );
-            p = (uint16_t *) memory;
-        }
-        else if ( (uint8_t *) p == ( beyond + 1 ) )
-        {
-            tracer.Trace( "wrapped back to start of memory plus one in add_two_wrap\n" );
-            p = (uint16_t *) ( memory + 1 );
-        }
-        else if ( offset_wraps )
-        {
-            tracer.Trace( "_effective_offset in add_two_wrap wrapped to %04x, p start is %p\n", _effective_offset, p );
-            uint8_t * pb = (uint8_t *) p;
-            p = (uint16_t *) ( pb - 65536 );
-        }
-
-        return p;
-    } //add_two_wrap
+    uint16_t * add_two_wrap( uint16_t * p ); // out of line because only far pointer loads use it
 
     uint16_t get_displacement()
     {

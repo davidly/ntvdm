@@ -25,7 +25,7 @@ match real hardware (DAA/DAS/AAA/AAS, cited in `i8086.cxx` as sourced from
 Ken Shirriff's righto.com reverse-engineering), the model mirrors that exact
 logic rather than re-deriving BCD rules independently.
 
-## Status: 76/76 pass
+## Status: 80/80 pass
 
 `B8_fetch_wrap_exploratory.json` found a real bug and has since been fixed.
 `decode_instruction()` (i8086.hxx:243-252) and the byte reads throughout the
@@ -155,3 +155,7 @@ all -- it aliases `0xC2` (`RET imm16`).
 | `D2_ror_bl_cl9_equals_cl1` | `ROR`'s missing counterpart to the existing `ROL` period test -- CL=9 must equal CL=1 (8-bit period). |
 | `D2_rcr_bl_cl9_full_period` | `RCR`'s missing counterpart to `RCL` -- CL=9 (9-bit rotate-through-carry period) restores both the value and the original CF. |
 | `C0_aliases_ret_imm16` | `0xC0` is undefined in Intel's docs (immediate-count shifts are an 80186+ addition), but this emulator reproduces real 8086/8088 silicon's actual behavior: it decodes identically to `0xC2` (`RET imm16`), not as a shift (i8086.cxx:1706-1708). |
+| `D3_shr_mem_wrap_past_1mb` | A word at F81D:FFFF: the low byte's address wraps at 1MB but the high byte's (F81D:0000) doesn't. `read_word()`/`write_word()` used to look for the high byte before the start of `memory`, and could crash. |
+| `FF_call_far_pointer_wrap` | `CALL FAR [BX]` with the pointer at offset 0xFFFE: CS is at offset 0 of the same segment. `op_ff()` used to read past the end of the segment. |
+| `FF_jmp_far_pointer_wrap_past_1mb` | Same for `JMP FAR [BX]`, in a segment that also wraps at 1MB. |
+| `C4_les_pointer_wrap_at_1mb` | `LES` with the pointer at F000:FFFE: `add_two_wrap()` used to take ES from physical address 0 rather than F000:0000. |
