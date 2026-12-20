@@ -82,7 +82,7 @@ void i8086::unhandled_instruction()
     trace_state();
     char ac[ 100 ];
     snprintf( ac, sizeof( ac ), "unhandled 8086 instruction %02x %02x %02x, _mod %02x, _reg %02x, _rm %02x, isword %d, toreg %d, seg %02x\n",
-              _b0, _b1, _pcode[ 2 ], _mod, _reg, _rm, isword(), toreg(), prefix_segment_override );
+              _b0, _b1, _pcode[ 2 ], get_mod(), get_reg(), get_rm(), isword(), toreg(), prefix_segment_override );
     i8086_hard_exit( ac );
 } //unhandled_instruction
 
@@ -872,7 +872,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
 {
     _bc++;
 
-    if ( ( 0 == _reg ) || ( I8086_UNDOCUMENTED && ( 1 == _reg ) ) ) // test reg8/mem8, immed8
+    if ( ( 0 == get_reg() ) || ( I8086_UNDOCUMENTED && ( 1 == get_reg() ) ) ) // test reg8/mem8, immed8
     {
         AddCycles( 5 );
         AddMemCycles( 6 );
@@ -880,21 +880,21 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
         uint8_t rhs = _pcode[ _bc++ ];
         op_and8( lhs, rhs );
     }
-    else if ( 2 == _reg ) // not reg8/mem8 -- no flags updated
+    else if ( 2 == get_reg() ) // not reg8/mem8 -- no flags updated
     {
         AddCycles( 3 );
         AddMemCycles( 13 );
         uint8_t * pval = get_rm_ptr8();
         *pval = ~ ( *pval );
     }
-    else if ( 3 == _reg ) // neg reg8/mem8 (subtract from 0)
+    else if ( 3 == get_reg() ) // neg reg8/mem8 (subtract from 0)
     {
         AddCycles( 3 );
         AddMemCycles( 13 );
         uint8_t * pval = get_rm_ptr8();
         *pval = op_sub8( 0, *pval );
     }
-    else if ( 4 == _reg ) // mul. ax = al * r/m8
+    else if ( 4 == get_reg() ) // mul. ax = al * r/m8
     {
         AddCycles( 77 ); // assume worst-case
         AddMemCycles( 6 );
@@ -904,7 +904,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
         set_PSZ16( ax ); // documentation says these bits are undefined, but real hardware does this
         fSign = ( 0 != ( 0x80 & al() ) ); // documentation says these bits are undefined, but real hardware does this
     }
-    else if ( 5 == _reg ) // imul. ax = al * r/m8
+    else if ( 5 == get_reg() ) // imul. ax = al * r/m8
     {
         AddCycles( 98 ); // assume worst-case
         AddMemCycles( 6 );
@@ -915,7 +915,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
         fCarry = fOverflow = ( ( 0 != result ) && ( 0xffffff80 != result ) );
         set_PSZ16( ax ); // documentation says these bits are undefined, but real hardware does this
     }
-    else if ( 6 == _reg ) // div m, r8 / src. al = result, ah = remainder
+    else if ( 6 == get_reg() ) // div m, r8 / src. al = result, ah = remainder
     {
         AddCycles( 90 ); // assume worst-case
         AddMemCycles( 6 );
@@ -936,7 +936,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
         else
             return true;
     }
-    else if ( 7 == _reg ) // idiv r/m8
+    else if ( 7 == get_reg() ) // idiv r/m8
     {
         AddCycles( 112 ); // assume worst-case
         AddMemCycles( 6 );
@@ -973,7 +973,7 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
 {
     _bc++;
 
-    if ( ( 0 == _reg ) || ( I8086_UNDOCUMENTED && ( 1 == _reg ) ) ) // test reg16/mem16, immed16
+    if ( ( 0 == get_reg() ) || ( I8086_UNDOCUMENTED && ( 1 == get_reg() ) ) ) // test reg16/mem16, immed16
     {
         AddCycles( 5 );
         AddMemCycles( 6 );
@@ -982,21 +982,21 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
         _bc += 2;
         op_and16( lhs, rhs );
     }
-    else if ( 2 == _reg ) // not reg16/mem16 -- no flags updated
+    else if ( 2 == get_reg() ) // not reg16/mem16 -- no flags updated
     {
         AddCycles( 3 );
         AddMemCycles( 13 );
         uint16_t * pval = get_rm_ptr16();
         write_word( pval, ~ read_word( pval ) );
     }
-    else if ( 3 == _reg ) // neg reg16/mem16 (subtract from 0)
+    else if ( 3 == get_reg() ) // neg reg16/mem16 (subtract from 0)
     {
         AddCycles( 3 );
         AddMemCycles( 13 );
         uint16_t * pval = get_rm_ptr16();
         write_word( pval, op_sub16( 0, read_word( pval ) ) );
     }
-    else if ( 4 == _reg ) // mul. dx:ax = ax * src
+    else if ( 4 == get_reg() ) // mul. dx:ax = ax * src
     {
         AddCycles( 133 ); // assume worst-case
         AddMemCycles( 6 );
@@ -1007,7 +1007,7 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
         fCarry = fOverflow = ( result > 0xffff );
         set_PSZ16( ax ); // documentation says these bits are undefined, but real hardware does this
     }
-    else if ( 5 == _reg ) // imul. dx:ax = ax * src
+    else if ( 5 == get_reg() ) // imul. dx:ax = ax * src
     {
         AddCycles( 154 ); // assume worst-case
         AddMemCycles( 6 );
@@ -1019,7 +1019,7 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
         fCarry = fOverflow = ( ( 0 != result ) && ( 0xffff8000 != result ) );
         set_PSZ16( ax ); // documentation says these bits are undefined, but real hardware does this
     }
-    else if ( 6 == _reg ) // div dx:ax / src. ax = result, dx = remainder
+    else if ( 6 == get_reg() ) // div dx:ax / src. ax = result, dx = remainder
     {
         AddCycles( 162 ); // assume worst-case
         AddMemCycles( 6 );
@@ -1041,7 +1041,7 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
         else
             return true;
     }
-    else if ( 7 == _reg ) // idiv dx:ax / src. signed division. ax = result, dx = remainder (same sign as result)
+    else if ( 7 == get_reg() ) // idiv dx:ax / src. signed division. ax = result, dx = remainder (same sign as result)
     {
         AddCycles( 184 ); // assume worst-case
         AddMemCycles( 6 );
@@ -1079,7 +1079,7 @@ not_inlined bool i8086::op_f7() // return true if divide by 0
 
 not_inlined bool i8086::op_ff()
 {
-    if ( 0 == _reg ) // inc mem16
+    if ( 0 == get_reg() ) // inc mem16
     {
         AddCycles( 1 );
         AddMemCycles( 12 );
@@ -1087,7 +1087,7 @@ not_inlined bool i8086::op_ff()
         write_word( pval, op_inc16( read_word( pval ) ) );
         _bc++;
     }
-    else if ( 1 == _reg ) // dec mem16
+    else if ( 1 == get_reg() ) // dec mem16
     {
         AddCycles( 1 );
         AddMemCycles( 12 );
@@ -1095,7 +1095,7 @@ not_inlined bool i8086::op_ff()
         write_word( pval, op_dec16( read_word( pval ) ) );
         _bc++;
     }
-    else if ( 2 == _reg ) // call reg16/mem16 (intra segment)
+    else if ( 2 == get_reg() ) // call reg16/mem16 (intra segment)
     {
         AddCycles( 14 );
         AddMemCycles( 5 );
@@ -1105,7 +1105,7 @@ not_inlined bool i8086::op_ff()
         ip = func;
         return true;
     }
-    else if ( 3 == _reg ) // call mem16:16 (inter segment)
+    else if ( 3 == get_reg() ) // call mem16:16 (inter segment)
     {
         AddCycles( 35 );
         uint16_t * pdata = get_rm_ptr16();
@@ -1118,14 +1118,14 @@ not_inlined bool i8086::op_ff()
         push( save_ip );
         return true;
     }
-    else if ( 4 == _reg ) // jmp reg16/mem16 (intra segment)
+    else if ( 4 == get_reg() ) // jmp reg16/mem16 (intra segment)
     {
         AddCycles( 9 );
         AddMemCycles( 7 );
         ip = read_word( get_rm_ptr16() );
         return true;
     }
-    else if ( 5 == _reg ) // jmp mem16 (inter segment)
+    else if ( 5 == get_reg() ) // jmp mem16 (inter segment)
     {
         AddCycles( 22 );
         uint16_t * pdata = get_rm_ptr16();
@@ -1133,14 +1133,14 @@ not_inlined bool i8086::op_ff()
         cs = read_word( add_two_wrap( pdata ) );
         return true;
     }
-    else if ( 6 == _reg || ( I8086_UNDOCUMENTED && ( 7 == _reg ) ) ) // push mem16
+    else if ( 6 == get_reg() || ( I8086_UNDOCUMENTED && ( 7 == get_reg() ) ) ) // push mem16
     {
         AddCycles( 9 );
         AddMemCycles( 5 );
         uint16_t * pval = get_rm_ptr16();
         uint16_t val = read_word( pval );
 
-        if ( 3 == _mod && 4 == _rm ) // SP special case (for `push <reg>` behavior, might be undocumented)
+        if ( 3 == get_mod() && 4 == get_rm() ) // SP special case (for `push <reg>` behavior, might be undocumented)
             val -= 2;
 
         push( val );
@@ -1224,14 +1224,14 @@ void i8086::execute_8087()
     RemoveOpcodeCycles();
     // FNSTSW memory can poll BUSY. FNSTCW also runs independently.
     // Serialize other operations, including the later AX form.
-    bool poll = _mod != 3 && _reg == 7 && ( _b0 == 0xdd || _b0 == 0xd9 );
+    bool poll = get_mod() != 3 && get_reg() == 7 && ( _b0 == 0xdd || _b0 == 0xd9 );
     if ( !poll && cycles < fpu_ready ) cycles = fpu_ready;
 #endif
     uint16_t seg = 0, offset = 0;
-    if ( _mod != 3 )
+    if ( get_mod() != 3 )
     {
         offset = get_rm_ea();
-        bool direct = ( 0 == _mod && 6 == _rm );
+        bool direct = ( 0 == get_mod() && 6 == get_rm() );
         seg = direct ? get_seg_value() : get_displacement_seg();
         // get_rm_ea already charges for the base/index registers.
         AddDisplacementCycles();
@@ -1250,7 +1250,7 @@ void i8086::execute_8087()
         // now: 2, or 8 plus a second bus cycle for an odd-addressed dummy read.
         // Other CPU work can overlap the rest.
         fpu_ready = cycles + clocks;
-        cycles += _mod == 3 ? 2 : ( offset & 1 ) ? 12 : 8;
+        cycles += get_mod() == 3 ? 2 : ( offset & 1 ) ? 12 : 8;
     }
 #endif
     if ( !fpu.execute( *this, _b0, _b1, seg, offset, busy ) )
@@ -1390,46 +1390,33 @@ _prefix_set:
                 break;
             }
 #if I8086_UNDOCUMENTED
-            case 0x60: case 0x61: case 0x62: case 0x63: case 0x64: case 0x65: case 0x66: case 0x67:
-            case 0x68: case 0x69: case 0x6a: case 0x6b: case 0x6c: case 0x6d: case 0x6e: case 0x6f:
+            #define JCC_CASE( n ) case 0x60 + n: case 0x70 + n
+#else
+            #define JCC_CASE( n ) case 0x70 + n
 #endif
-            case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x77: // jcc
-            case 0x78: case 0x79: case 0x7a: case 0x7b: case 0x7c: case 0x7d: case 0x7e: case 0x7f:
-            {
-                bool takejmp;
-                switch( _b0 & 0xf )
-                {                                                                //                   hints:
-                    case 0:  takejmp = fOverflow; break;                         // jo                o = overflow
-                    case 1:  takejmp = !fOverflow; break;                        // jno               n = not
-                    case 2:  takejmp = fCarry; break;                            // jb / jnae / jc    b = below, ae = above or equal, c = carry
-                    case 3:  takejmp = !fCarry; break;                           // jnb / jae / jnc
-                    case 4:  takejmp = fZero; break;                             // je / jz           e = equal, z = zero
-                    case 5:  takejmp = !fZero; break;                            // jne / jnz
-                    case 6:  takejmp = fCarry || fZero; break;                   // jbe / jna         be = below or equal, na = not above
-                    case 7:  takejmp = !fCarry && !fZero; break;                 // jnbe / ja
-                    case 8:  takejmp = fSign; break;                             // js                s = signed
-                    case 9:  takejmp = !fSign; break;                            // jns
-                    case 10: takejmp = fParityEven; break;                       // jp / jpe          p / pe = parity even
-                    case 11: takejmp = !fParityEven; break;                      // jnp / jpo         po = parity odd
-                    case 12: takejmp = ( fSign != fOverflow ); break;            // jl / jnge         l = less than, nge = not greater than or equal
-                    case 13: takejmp = ( fSign == fOverflow ); break;            // jnl / jge
-                    case 14: takejmp = fZero || ( fSign != fOverflow ); break;   // jle / jng         le = less than or equal, ng = not greather than
-                    default: takejmp = !fZero && ( fSign == fOverflow  ); break; // jnle / jg   must be 15, but to work around a bogus compiler warning
-                }
-
-                if ( takejmp )
-                {
-                    ip += ( 2 + (int16_t) (int8_t) _b1 );
-                    AddCycles( 12 );
-                    continue;
-                }
-
-                _bc = 2;
-                break;
-            }
+            // a case per condition, so each jump is predicted separately
+            #define JCC( condition ) { if ( condition ) { ip += ( 2 + (int16_t) (int8_t) _b1 ); AddCycles( 12 ); continue; } _bc = 2; break; }
+            JCC_CASE( 0x0 ): JCC( fOverflow )                               // jo                o = overflow
+            JCC_CASE( 0x1 ): JCC( !fOverflow )                              // jno               n = not
+            JCC_CASE( 0x2 ): JCC( fCarry )                                  // jb / jnae / jc    b = below, ae = above or equal, c = carry
+            JCC_CASE( 0x3 ): JCC( !fCarry )                                 // jnb / jae / jnc
+            JCC_CASE( 0x4 ): JCC( fZero )                                   // je / jz           e = equal, z = zero
+            JCC_CASE( 0x5 ): JCC( !fZero )                                  // jne / jnz
+            JCC_CASE( 0x6 ): JCC( fCarry || fZero )                         // jbe / jna         be = below or equal, na = not above
+            JCC_CASE( 0x7 ): JCC( !fCarry && !fZero )                       // jnbe / ja
+            JCC_CASE( 0x8 ): JCC( fSign )                                   // js                s = signed
+            JCC_CASE( 0x9 ): JCC( !fSign )                                  // jns
+            JCC_CASE( 0xa ): JCC( fParityEven )                             // jp / jpe          p / pe = parity even
+            JCC_CASE( 0xb ): JCC( !fParityEven )                            // jnp / jpo         po = parity odd
+            JCC_CASE( 0xc ): JCC( fSign != fOverflow )                      // jl / jnge         l = less than, nge = not greater than or equal
+            JCC_CASE( 0xd ): JCC( fSign == fOverflow )                      // jnl / jge
+            JCC_CASE( 0xe ): JCC( fZero || ( fSign != fOverflow ) )         // jle / jng         le = less than or equal, ng = not greather than
+            JCC_CASE( 0xf ): JCC( !fZero && ( fSign == fOverflow ) )        // jnle / jg
+            #undef JCC
+            #undef JCC_CASE
             case 0x80: case 0x81: case 0x82: case 0x83: // math: reg8/mem8, imm8; reg16/mem16, imm16; reg16/mem16, imm8
             {
-                uint8_t math = _reg; // the _reg field is the math operator, not a register
+                uint8_t math = get_reg(); // the reg field is the math operator, not a register
                 _bc = 3;
 
                 // mod=00: index register(s) or direct address (if rm is 110)
@@ -1437,12 +1424,12 @@ _prefix_set:
                 // mod=10: index register(s) plus signed 16-bit immediate offset
                 // mod=11: r/m specifies a register modified by W
 
-                bool directAddress = ( 0 == _mod && 6 == _rm );
+                bool directAddress = ( 0 == get_mod() && 6 == get_rm() );
                 AddMemCycles( 7 == math ? 6 : 13 ); // register 4; mem, imm 17+EA, except cmp 10+EA
                 int imm_offset;
-                if ( 1 == _mod )
+                if ( 1 == get_mod() )
                     imm_offset = 3;
-                else if ( ( 2 == _mod ) || directAddress )
+                else if ( ( 2 == get_mod() ) || directAddress )
                     imm_offset = 4;
                 else
                     imm_offset = 2;
@@ -1488,7 +1475,7 @@ _prefix_set:
             case 0x86: // xchg reg8, reg8/mem8
             {
                 AddMemCycles( 13 );
-                swap( * get_preg8( _reg ), * get_rm_ptr8() );
+                swap( * get_preg8( get_reg() ), * get_rm_ptr8() );
                 _bc++;
                 break;
             }
@@ -1496,7 +1483,7 @@ _prefix_set:
             {
                 AddMemCycles( 13 );
                 {
-                    uint16_t * preg = get_preg16( _reg );
+                    uint16_t * preg = get_preg16( get_reg() );
                     uint16_t * prm = get_rm_ptr16();
                     uint16_t tmp = *preg;
                     *preg = read_word( prm );
@@ -1527,31 +1514,29 @@ _prefix_set:
             {
                 _bc++;
                 AddMemCycles( 6 );
-                * get_preg8( _reg ) = * get_rm_ptr8();
+                * get_preg8( get_reg() ) = * get_rm_ptr8();
                 break;
             }
             case 0x8b: // mov reg16, r/m16
             {
                 _bc++;
                 AddMemCycles( 6 );
-                * get_preg16( _reg ) = read_word( get_rm_ptr16() );
+                * get_preg16( get_reg() ) = read_word( get_rm_ptr16() );
                 break;
             }
             case 0x8c: // mov reg16/m16, sreg
             {
                 _bc++;
                 AddMemCycles( 7 );
-                _reg &= 3; // the 8086 only checks the lower 2 bits of _reg.
-                write_word( get_rm_ptr16(), * seg_reg( _reg ) ); // 0x8c is even, but it's a word instruction not byte
+                write_word( get_rm_ptr16(), * seg_reg( get_reg() & 3 ) ); // the 8086 only checks the lower 2 bits of reg. 0x8c is even, but it's a word instruction not byte
                 break;
             }
-            case 0x8d: { _bc++; * get_preg16( _reg ) = get_rm_ea(); AddDisplacementCycles(); break; } // lea reg16, mem16
+            case 0x8d: { _bc++; * get_preg16( get_reg() ) = get_rm_ea(); AddDisplacementCycles(); break; } // lea reg16, mem16
             case 0x8e: // mov sreg, reg16/mem16
             {
                 _bc++;
                 AddMemCycles( 6 );
-                _reg &= 3; // the 8086 only checks the lower 2 bits of _reg.
-                * seg_reg( _reg ) = read_word( get_rm_ptr16() );
+                * seg_reg( get_reg() & 3 ) = read_word( get_rm_ptr16() ); // the 8086 only checks the lower 2 bits of reg
                 break;
             }
             case 0x8f: // pop reg16/mem16
@@ -1824,7 +1809,7 @@ _prefix_set:
             case 0xc4: // les reg16, [mem16]
             {
                 _bc++;
-                uint16_t * preg = get_preg16( _reg );
+                uint16_t * preg = get_preg16( get_reg() );
                 uint16_t * pvalue = get_rm_ptr16();
                 *preg = read_word( pvalue );
                 pvalue = add_two_wrap( pvalue );
@@ -1834,7 +1819,7 @@ _prefix_set:
             case 0xc5: // lds reg16, [mem16]
             {
                 _bc++;
-                uint16_t * preg = get_preg16( _reg );
+                uint16_t * preg = get_preg16( get_reg() );
                 uint16_t * pvalue = get_rm_ptr16();
                 *preg = read_word( pvalue );
                 pvalue = add_two_wrap( pvalue );
@@ -1843,7 +1828,7 @@ _prefix_set:
             }
             case 0xc6: // mov mem8, immed8
             {
-                // _reg != 0 is undefined for the 8086
+                // reg != 0 is undefined for the 8086
                 _bc++;
                 uint8_t * pdst = get_rm_ptr8();
                 *pdst = _pcode[ _bc ];
@@ -1852,7 +1837,7 @@ _prefix_set:
             }
             case 0xc7: // mov mem16, immed16
             {
-                // _reg != 0 is undefined for the 8086
+                // reg != 0 is undefined for the 8086
                 _bc++;
                 uint16_t * pdst = get_rm_ptr16();
                 write_word( pdst, read_iword( & _pcode[ _bc ] ) );
@@ -1930,7 +1915,7 @@ _prefix_set:
                 _bc++;
                 AddMemCycles( 13 );
                 uint8_t *pval = get_rm_ptr8();
-                op_rotate8( pval, _reg, 1 );
+                op_rotate8( pval, get_reg(), 1 );
                 break;
             }
             case 0xd1: // bit shift reg16/mem16, 1
@@ -1938,7 +1923,7 @@ _prefix_set:
                 _bc++;
                 AddMemCycles( 13 );
                 uint16_t *pval = get_rm_ptr16();
-                op_rotate16( pval, _reg, 1 );
+                op_rotate16( pval, get_reg(), 1 );
                 break;
             }
             case 0xd2: // bit shift reg8/mem8, cl
@@ -1948,7 +1933,7 @@ _prefix_set:
                 uint8_t *pval = get_rm_ptr8();
                 uint8_t amount = cl();
                 AddCycles( 4 * amount );
-                op_rotate8( pval, _reg, amount );
+                op_rotate8( pval, get_reg(), amount );
                 break;
             }
             case 0xd3: // bit shift reg16/mem16, cl
@@ -1958,7 +1943,7 @@ _prefix_set:
                 uint16_t *pval = get_rm_ptr16();
                 uint8_t amount = cl();
                 AddCycles( 4 * amount );
-                op_rotate16( pval, _reg, amount );
+                op_rotate16( pval, get_reg(), amount );
                 break;
             }
             case 0xd4: // aam
@@ -2111,7 +2096,7 @@ _prefix_set:
                 AddMemCycles( 12 );
                 uint8_t * pdst = get_rm_ptr8();
 
-                if ( 0 == _reg ) // inc
+                if ( 0 == get_reg() ) // inc
                     *pdst = op_inc8( *pdst );
                 else
                     *pdst = op_dec8( *pdst );
@@ -2162,3 +2147,10 @@ not_inlined uint16_t * i8086::add_two_wrap( uint16_t * p )
 
     return p;
 } //add_two_wrap
+
+not_inlined uint8_t * i8086::fetch_wrapped()
+{
+    for ( uint16_t i = 0; i < _countof( _wrap_scratch ); i++ )
+        _wrap_scratch[ i ] = mbyte( cs, ip + i ); // ip+i wraps via uint16_t arithmetic
+    return _wrap_scratch;
+} //fetch_wrapped

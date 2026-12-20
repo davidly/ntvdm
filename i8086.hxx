@@ -123,7 +123,7 @@ struct i8086
         ax = bx = cx = dx = si = di = bp = sp = ip = es = cs = ss = ds = flags = 0;
         prefix_segment_override = prefix_repeat_opcode = 0xff;
         _pcode = 0;
-        _bc = _b0 = _b1 = _mod = _reg = _rm = 0;
+        _bc = _b0 = _b1 = 0;
         _effective_offset = 0;
         fCarry = fParityEven = fAuxCarry = fZero = fSign = fTrap = fInterrupt = fDirection = fOverflow = fIgnoreTrap = false;
         cycles = fpu_ready = fpu_interrupt_due = 0;
@@ -261,9 +261,6 @@ struct i8086
     uint8_t _bc;      // # of bytes consumed by the currently running instruction
     uint8_t _b0;      // pcode[ 0 ] -- the first opcode of the currently running instruction
     uint8_t _b1;      // pcode[ 1 ]
-    uint8_t _rm;      // bits 2:0 of _b1. register or memory
-    uint8_t _reg;     // bits 5:3 of _b1. register (generally, but also math in some cases)
-    uint8_t _mod;     // bits 7:6 of _b1
     uint8_t * _pcode; // pointer to the first opcode currently executing
     uint16_t _effective_offset; // for word instructions that have an address offset. used to handle segment wrapping
     uint8_t _wrap_scratch[ 6 ]; // holds a segment-wrapped copy of the instruction bytes; see decode_instruction()
@@ -273,6 +270,8 @@ struct i8086
     uint64_t fpu_ready; // 8087 completion time relative to the current emulate() call
     uint64_t fpu_interrupt_due; // when a requested 8087 interrupt (NMI) can be taken, on the same scale
     uint64_t cycles;  // # of cycles executed so far during a call to emulate()
+
+    uint8_t * fetch_wrapped(); // out of line because it's rare, and decode_instruction() is the hottest code here
 
     void decode_instruction( uint8_t * pcode )
     {
@@ -289,20 +288,19 @@ struct i8086
         // wrap-aware scratch buffer instead so every existing _pcode-relative read
         // still works unchanged.
         if ( ip > 0xfffa )
-        {
-            for ( uint16_t i = 0; i < _countof( _wrap_scratch ); i++ )
-                _wrap_scratch[ i ] = mbyte( cs, ip + i ); // ip+i wraps via uint16_t arithmetic
-            pcode = _wrap_scratch;
-        }
+            pcode = fetch_wrapped();
 
         _pcode = pcode;
         _b0 = pcode[ 0 ];
         _b1 = pcode[ 1 ];
-        _rm = ( _b1 & 7 );
-        _reg = ( ( _b1 >> 3 ) & 7 );
-        _mod = ( _b1 >> 6 );
         _effective_offset = 0;
     } //decode_instruction
+
+    // The fields of _b1 are extracted when they're used. Storing them for every instruction is slower.
+
+    uint8_t get_rm() { return _b1 & 7; }            // bits 2:0 of _b1. register or memory
+    uint8_t get_reg() { return ( _b1 >> 3 ) & 7; }  // bits 5:3 of _b1. register (generally, but also math in some cases)
+    uint8_t get_mod() { return _b1 >> 6; }          // bits 7:6 of _b1
 
     bool isword() { return ( _b0 & 1 ); } // true if the instruction is dealing with a word, not a byte (there are several exceptions)
     bool toreg() { return ( _b0 & 2 ); } // decode on the fly since it's rarely used. instruction is writing to a register, not memory
@@ -312,7 +310,7 @@ struct i8086
     void trace_decode()
     {
         tracer.Trace( "  decoded as _mod %02x, reg %02x, _rm %02x, isword %d, toreg %d, segment override %d\n",
-                      _mod, _reg, _rm, isword(), toreg(), prefix_segment_override );
+                      get_mod(), get_reg(), get_rm(), isword(), toreg(), prefix_segment_override );
     } //trace_decode
 
     void materializeFlags()
@@ -458,8 +456,8 @@ struct i8086
 
     uint16_t get_displacement()
     {
-        assert( _rm <= 7 );
-        switch ( _rm )
+        assert( get_rm() <= 7 );
+        switch ( get_rm() )
         {
             // Intel table 2-20 effective address times. A displacement adds 4.
             case 0: AddCycles( 7 ); return bx + si;
@@ -479,7 +477,7 @@ struct i8086
     {
         if ( 0xff == prefix_segment_override ) // if no segment override
         {
-            if ( 2 == _rm || 3 == _rm || 6 == _rm ) // bp defaults to ss. see get_displacement(): 2/3/6 use bp
+            if ( 2 == get_rm() || 3 == get_rm() || 6 == get_rm() ) // bp defaults to ss. see get_displacement(): 2/3/6 use bp
                 return ss;
 
             return ds;
@@ -490,9 +488,9 @@ struct i8086
 
     void * get_rm_ptr_common()
     {
-        assert( _mod <= 2 );
+        assert( get_mod() <= 2 );
 
-        if ( 1 == _mod ) // 1-byte signed immediate offset from register(s)
+        if ( 1 == get_mod() ) // 1-byte signed immediate offset from register(s)
         {
             _bc += 1;
             AddCycles( 4 );
@@ -501,7 +499,7 @@ struct i8086
             return flat_address( get_displacement_seg(), _effective_offset );
         }
 
-        if ( 2 == _mod ) // 2-byte unsigned immediate offset from register(s)
+        if ( 2 == get_mod() ) // 2-byte unsigned immediate offset from register(s)
         {
             _bc += 2;
             AddCycles( 4 );
@@ -510,7 +508,7 @@ struct i8086
             return flat_address( get_displacement_seg(), _effective_offset );
         }
 
-        if ( 6 == _rm )  // 0 == mod. least frequent. immediate pointer to offset
+        if ( 6 == get_rm() )  // 0 == mod. least frequent. immediate pointer to offset
         {
             _bc += 2;
             AddCycles( 6 );
@@ -527,8 +525,8 @@ struct i8086
         // these instructions are even yet operate on words: mov r16/m16, sreg; mov sreg, reg16/mem16; les reg16, [mem16]
         assert( isword() || ( 0x8c == _b0 ) || ( 0x8e == _b0 ) || ( 0xc4 == _b0 ) );
 
-        if ( 3 == _mod )
-            return get_preg16( _rm );
+        if ( 3 == get_mod() )
+            return get_preg16( get_rm() );
 
         return (uint16_t *) get_rm_ptr_common();
     } //get_rm_ptr16
@@ -536,8 +534,8 @@ struct i8086
     uint8_t * get_rm_ptr8()
     {
         assert( !isword() );
-        if ( 3 == _mod )
-            return get_preg8( _rm );
+        if ( 3 == get_mod() )
+            return get_preg8( get_rm() );
 
         return (uint8_t *) get_rm_ptr_common();
     } //get_rm_ptr8
@@ -545,23 +543,23 @@ struct i8086
     uint16_t get_rm_ea() // offset for LEA or a coprocessor memory operand
     {
         assert( 0x8d == _b0 || ( _b0 >= 0xd8 && _b0 <= 0xdf ) );
-        assert( _mod <= 2 );
+        assert( get_mod() <= 2 );
 
-        if ( 1 == _mod )
+        if ( 1 == get_mod() )
         {
             _bc += 1;
             int16_t offset = (int16_t) (int8_t) _pcode[ 2 ]; // cast for sign extension
             return get_displacement() + offset;
         }
 
-        if ( 2 == _mod )
+        if ( 2 == get_mod() )
         {
             _bc += 2;
             uint16_t offset = read_iword( _pcode + 2 );
             return get_displacement() + offset;
         }
 
-        if ( 6 == _rm )  // 0 == mod. least frequent
+        if ( 6 == get_rm() )  // 0 == mod. least frequent
         {
             _bc += 2;
             return read_iword( _pcode + 2 );
@@ -576,10 +574,10 @@ struct i8086
         if ( toreg() )
         {
             rhs = read_word( get_rm_ptr16() ); // could be a register or guest memory
-            return get_preg16( _reg );
+            return get_preg16( get_reg() );
         }
 
-        rhs = * get_preg16( _reg ); // always a register; never guest memory
+        rhs = * get_preg16( get_reg() ); // always a register; never guest memory
         return get_rm_ptr16();
     } //get_op_args16
 
@@ -589,10 +587,10 @@ struct i8086
         if ( toreg() )
         {
             rhs = * get_rm_ptr8();
-            return get_preg8( _reg );
+            return get_preg8( get_reg() );
         }
 
-        rhs = * get_preg8( _reg );
+        rhs = * get_preg8( get_reg() );
         return get_rm_ptr8();
     } //get_op_args8
 
@@ -678,13 +676,13 @@ struct i8086
 
     #ifdef I8086_TRACK_CYCLES
         void AddCycles( uint8_t amount ) { cycles += amount; }
-        void AddMemCycles( uint8_t amount ) { if ( 3 != _mod ) cycles += amount; }
+        void AddMemCycles( uint8_t amount ) { if ( 3 != get_mod() ) cycles += amount; }
     #else
         void AddCycles( uint8_t amount ) {}
         void AddMemCycles( uint8_t amount ) {}
     #endif
     // get_rm_ea() charges only the registers; add a displacement's or a direct address's share of table 2-20.
-    void AddDisplacementCycles() { AddCycles( ( 0 == _mod && 6 == _rm ) ? 6 : _mod ? 4 : 0 ); }
+    void AddDisplacementCycles() { AddCycles( ( 0 == get_mod() && 6 == get_rm() ) ? 6 : get_mod() ? 4 : 0 ); }
     void execute_8087();
     void request_fpu_interrupt( uint64_t due );
     void RemoveOpcodeCycles(); // undoes the automatic per-opcode-fetch base cost for _b0; used when a rep prefix
