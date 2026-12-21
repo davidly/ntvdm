@@ -1271,17 +1271,23 @@ uint64_t i8086::emulate( uint64_t maxcycles )
 {
     cycles = 0;
 
-    while ( cycles < maxcycles )                           // 4.8% of runtime
+    // Carry the next fetch address in a register across iterations. Prefixes and
+    // interrupts can change ip before the loop increment runs. Common fixed-length
+    // instructions advance directly to avoid reloading _bc after a register write.
+    for ( uint16_t fetch_ip = ip; cycles < maxcycles; fetch_ip = ip )
     {
         prefix_segment_override = 0xff;                    // .69% of runtime though both are updated at once
         prefix_repeat_opcode = 0xff;
 
 _prefix_set:
         if ( 0 != g_State.load( memory_order_relaxed ) )   // 1.6% of runtime
+        {
             if ( handle_state() )
                 break;
+            fetch_ip = ip;
+        }
 
-        decode_instruction( flat_address8( cs, ip ) );     // 23% of runtime
+        decode_instruction( fetch_ip );
 
         #ifndef NDEBUG
             opcode_usage[ _b0 ]++;
@@ -1354,25 +1360,27 @@ _prefix_set:
             case 0x17: { ss = pop(); break; } // pop ss
             case 0x1e: { push( ds ); break; } // push ds
             case 0x1f: { ds = pop(); break; } // pop ds
-            case 0x26: { prefix_segment_override = 0; ip++; goto _prefix_set; } // es segment override
+            case 0x26: { prefix_segment_override = 0; fetch_ip = ++ip; goto _prefix_set; } // es segment override
             case 0x27: { op_daa(); break; } // daa
-            case 0x2e: { prefix_segment_override = 1; ip++; goto _prefix_set; } // cs segment override
+            case 0x2e: { prefix_segment_override = 1; fetch_ip = ++ip; goto _prefix_set; } // cs segment override
             case 0x2f: { op_das(); break; } // das
-            case 0x36: { prefix_segment_override = 2; ip++; goto _prefix_set; } // ss segment override
+            case 0x36: { prefix_segment_override = 2; fetch_ip = ++ip; goto _prefix_set; } // ss segment override
             case 0x37: { op_aaa(); break; } // aaa. ascii adjust after addition
-            case 0x3e: { prefix_segment_override = 3; ip++; goto _prefix_set; } // ds segment override
+            case 0x3e: { prefix_segment_override = 3; fetch_ip = ++ip; goto _prefix_set; } // ds segment override
             case 0x3f: { op_aas(); break; } // aas. ascii adjust al after subtraction
             case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47: // inc ax..di
             {
                 uint16_t *pval = get_preg16( _b0 & 7 );
                 *pval = op_inc16( *pval );
-                break;
+                ip = fetch_ip + 1;
+                continue;
             }
             case 0x48: case 0x49: case 0x4a: case 0x4b: case 0x4c: case 0x4d: case 0x4e: case 0x4f: // dec ax..di
             {
                 uint16_t *pval = get_preg16( _b0 & 7 );
                 *pval = op_dec16( *pval );
-                break;
+                ip = fetch_ip + 1;
+                continue;
             }
             case 0x50: case 0x51: case 0x52: case 0x53: case 0x55: case 0x56: case 0x57: // push
             case 0x58: case 0x59: case 0x5a: case 0x5b: case 0x5c: case 0x5d: case 0x5e: case 0x5f: // pop
@@ -1382,12 +1390,14 @@ _prefix_set:
                     push( *preg );
                 else
                     *preg = pop();
-                break;
+                ip = fetch_ip + 1;
+                continue;
             }
             case 0x54: // push sp
             {
                 push( sp - 2 );
-                break;
+                ip = fetch_ip + 1;
+                continue;
             }
 #if I8086_UNDOCUMENTED
             #define JCC_CASE( n ) case 0x60 + n: case 0x70 + n
@@ -1395,7 +1405,12 @@ _prefix_set:
             #define JCC_CASE( n ) case 0x70 + n
 #endif
             // a case per condition, so each jump is predicted separately
-            #define JCC( condition ) { if ( condition ) { ip += ( 2 + (int16_t) (int8_t) _b1 ); AddCycles( 12 ); continue; } _bc = 2; break; }
+            #define JCC( condition ) \
+            { \
+                if ( condition ) { ip += ( 2 + (int16_t) (int8_t) _b1 ); AddCycles( 12 ); } \
+                else ip = fetch_ip + 2; \
+                continue; \
+            }
             JCC_CASE( 0x0 ): JCC( fOverflow )                               // jo                o = overflow
             JCC_CASE( 0x1 ): JCC( !fOverflow )                              // jno               n = not
             JCC_CASE( 0x2 ): JCC( fCarry )                                  // jb / jnae / jc    b = below, ae = above or equal, c = carry
@@ -1417,40 +1432,25 @@ _prefix_set:
             case 0x80: case 0x81: case 0x82: case 0x83: // math: reg8/mem8, imm8; reg16/mem16, imm16; reg16/mem16, imm8
             {
                 uint8_t math = get_reg(); // the reg field is the math operator, not a register
-                _bc = 3;
-
-                // mod=00: index register(s) or direct address (if rm is 110)
-                // mod=01: index register(s) plus signed 8-bit immediate offset
-                // mod=10: index register(s) plus signed 16-bit immediate offset
-                // mod=11: r/m specifies a register modified by W
-
-                bool directAddress = ( 0 == get_mod() && 6 == get_rm() );
                 AddMemCycles( 7 == math ? 6 : 13 ); // register 4; mem, imm 17+EA, except cmp 10+EA
-                int imm_offset;
-                if ( 1 == get_mod() )
-                    imm_offset = 3;
-                else if ( ( 2 == get_mod() ) || directAddress )
-                    imm_offset = 4;
-                else
-                    imm_offset = 2;
-
+                _bc = 2; // get_rm_ptr advances past the displacement to the immediate
                 if ( isword() )
                 {
+                    uint16_t * pdst = get_rm_ptr16();
                     uint16_t rhs;
-                    if ( 0x83 == _b0 ) // one byte signed immediate, word math. (add sp, imm8)
-                        rhs = (int8_t) _pcode[ imm_offset ]; // cast for sign extension from byte to word
+                    if ( 0x83 == _b0 )
+                        rhs = (int8_t) _pcode[ _bc++ ]; // sign extend imm8
                     else
                     {
-                        _bc++;
-                        rhs = read_iword( _pcode + imm_offset );
+                        rhs = read_iword( _pcode + _bc );
+                        _bc += 2;
                     }
-
-                    do_math16( math, get_rm_ptr16(), rhs );
+                    do_math16( math, pdst, rhs );
                 }
                 else
                 {
-                    uint8_t rhs = _pcode[ imm_offset ];
-                    do_math8( math, get_rm_ptr8(), rhs );
+                    uint8_t * pdst = get_rm_ptr8();
+                    do_math8( math, pdst, _pcode[ _bc++ ] );
                 }
                 break;
             }
@@ -1549,7 +1549,8 @@ _prefix_set:
             case 0x90: case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97: // nop + xchg ax, cx/dx/bx/sp/bp/si/di
             {
                 swap( ax, * get_preg16( _b0 & 7 ) );
-                break;
+                ip = fetch_ip + 1;
+                continue;
             }
             case 0x98: { set_ah( ( al() & 0x80 ) ? 0xff : 0 ); break; } // cbw -- covert byte in al to word in ax. sign extend
             case 0x99: { dx = ( ax & 0x8000 ) ? 0xffff : 0; break; } // cwd -- convert word in ax to to double-word in dx:ax. sign extend
@@ -1789,14 +1790,14 @@ _prefix_set:
             case 0xb0: case 0xb1: case 0xb2: case 0xb3: case 0xb4: case 0xb5: case 0xb6: case 0xb7: // mov r8, immed
             {
                 * get_preg8( _b0 & 7 ) = _b1;
-                _bc = 2;
-                break;
+                ip = fetch_ip + 2;
+                continue;
             }
             case 0xb8: case 0xb9: case 0xba: case 0xbb: case 0xbc: case 0xbd: case 0xbe: case 0xbf: // mov r16, immed
             {
                 * get_preg16( _b0 & 7 ) = b12();
-                _bc = 3;
-                break;
+                ip = fetch_ip + 3;
+                continue;
             }
 #if I8086_UNDOCUMENTED
             case 0xc0:
@@ -2063,7 +2064,7 @@ _prefix_set:
             case 0xef: { i8086_invoke_out_word( dx, ax ); break; } // out ax, dx
             case 0xf0: { break; } // lock prefix. ignore since interrupts won't happen
             case 0xf2: // repne/repnz -- fall through to the f3 code
-            case 0xf3: { prefix_repeat_opcode = _b0; ip++; goto _prefix_set; } // rep/repe/repz
+            case 0xf3: { prefix_repeat_opcode = _b0; fetch_ip = ++ip; goto _prefix_set; } // rep/repe/repz
             case 0xf4: { i8086_invoke_halt(); goto _all_done; } // hlt
             case 0xf5: { fCarry = !fCarry; break; } //cmc
             case 0xf6: // test/UNUSED/not/neg/mul/imul/div/idiv r/m8
@@ -2107,8 +2108,8 @@ _prefix_set:
                 unhandled_instruction();
         } //switch
 
-        ip += _bc;                                         // 8.7% of runtime (includes while check above)
-    } //while
+        ip += _bc;
+    } //for
 
 _all_done:
     // Carry only unfinished work across slices, including single-step mode.

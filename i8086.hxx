@@ -273,8 +273,9 @@ struct i8086
 
     uint8_t * fetch_wrapped(); // out of line because it's rare, and decode_instruction() is the hottest code here
 
-    void decode_instruction( uint8_t * pcode )
+    void decode_instruction( uint16_t fetch_ip )
     {
+        assert( fetch_ip == ip );
         _bc = 1;
 
         // An instruction (opcode + modrm + disp16 + imm16) can be up to 6 bytes. pcode
@@ -287,7 +288,8 @@ struct i8086
         // the segment that those 6 bytes could cross 0xffff, fetch through a small
         // wrap-aware scratch buffer instead so every existing _pcode-relative read
         // still works unchanged.
-        if ( ip > 0xfffa )
+        uint8_t * pcode = flat_address8( cs, fetch_ip );
+        if ( fetch_ip > 0xfffa )
             pcode = fetch_wrapped();
 
         _pcode = pcode;
