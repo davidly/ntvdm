@@ -516,6 +516,12 @@ class ConsoleConfiguration
                     newInfo.dwSize.Y = height;
                     newInfo.dwMaximumWindowSize.X = width;
                     newInfo.dwMaximumWindowSize.Y = height;
+                    // SetConsoleScreenBufferInfoEx treats the right and bottom
+                    // edges as exclusive. Reusing the queried rectangle loses
+                    // a row and moves the VT cursor origin after scrolling.
+                    newInfo.srWindow.Left = newInfo.srWindow.Top = 0;
+                    newInfo.srWindow.Right = width;
+                    newInfo.srWindow.Bottom = height;
 
                     newInfo.wAttributes = FOREGROUND_RED | FOREGROUND_BLUE | FOREGROUND_GREEN;
 
