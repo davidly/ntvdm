@@ -4550,9 +4550,10 @@ void handle_int_10( uint8_t c )
             PerhapsFlipTo80xRows();  // QuickPascal calls this, and it's a good indication of 80x25 mode
             switch ( cpu.al() )
             {
-                case 0x12: // ROM 8x8 double dot character definitions. switch to 80x50 mode
+                case 0x12: // ROM 8x8 double dot character definitions
                 {
-                    SetScreenRows( 50 );
+                    // Works 3 sets the BIOS row count for 350 scan lines before loading the font.
+                    SetScreenRows( GetScreenRows() == 43 ? 43 : 50 );
                     g_consoleConfig.RestoreConsoleOutput( false );
                     s_firstTimeFlip = true;
                     PerhapsFlipTo80xRows();
@@ -4572,7 +4573,7 @@ void handle_int_10( uint8_t c )
                 {
                     uint8_t rows = GetScreenRows();
                     cpu.set_dl( rows - 1 ); // rows less 1
-                    uint8_t points = ( rows == 25 ? 16 : rows == 50 ? 8 : 14 );
+                    uint8_t points = ( rows == 25 ? 16 : ( rows == 43 || rows == 50 ) ? 8 : 14 );
                     cpu.set_cx( points );
                     cpu.set_es( 0x50 ); // somewhat random
                     cpu.set_bp( 0 );

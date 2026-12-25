@@ -1,0 +1,134 @@
+// IBM CGA text display. The output is a top-down 32-bit BGR DIB.
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+struct Cell {
+    uint8_t glyph, attr;
+};
+using Screen = std::array<Cell,80*50>;
+
+class CRT {
+public:
+    static constexpr int width=1280, height=960;
+private:
+    struct Light {
+        float r,g,b;
+        Light operator+(Light p) const { return {r+p.r,g+p.g,b+p.b}; }
+        Light operator*(float a) const { return {r*a,g*a,b*a}; }
+    };
+    // RGBI colors, including the monitor's dark-yellow to brown correction.
+    static constexpr Light palette[] = {
+        {0,0,0},     {0,0,170},     {0,170,0},     {0,170,170},
+        {170,0,0},   {170,0,170},   {170,85,0},    {170,170,170},
+        {85,85,85},  {85,85,255},   {85,255,85},   {85,255,255},
+        {255,85,85}, {255,85,255},  {255,255,85},  {255,255,255}
+    };
+    static constexpr int pad=6, stride=640+pad*2;
+    const uint8_t *rom;
+    int lines=0;
+    std::vector<Light> dots, blur, halo;
+    struct Sample {
+        int offset;
+        float dx,dy,beam;
+        uint32_t glass;
+    };
+    std::vector<Sample> map;
+    std::vector<uint32_t> frame;
+
+    static uint32_t rgb(float r,float g,float b) {
+        auto channel=[](float v){ return uint32_t(std::clamp(v,0.f,255.f)); };
+        return (channel(r)<<16)|(channel(g)<<8)|channel(b);
+    }
+
+    Sample optics(int x,int y) const {
+        float u=(x+.5f)*2/width-1, v=(y+.5f)*2/height-1;
+        float r2=u*u+v*v;
+        uint32_t noise=uint32_t(x+y*width)*2654435761u;
+        noise^=noise>>15;
+        float grain=((noise*2246822519u>>24)-127.f)/128;
+        // Recessed charcoal surround and warm plastic rim.
+        float a=std::abs(u)*640-545+13*v*v, b=std::abs(v)*480-385+13*u*u;
+        float ax=std::max(a,0.f), by=std::max(b,0.f);
+        float d=std::sqrt(ax*ax+by*by)+std::min(std::max(a,b),0.f)-60;
+        if (d>=0) {
+            float normal=(ax*(u>0?.42f:-.42f)+by*(v>0?1.f:-1.f))/60;
+            float shade=d<4 ? 8 : d<19 ? 31+13*normal+(d-11)*.72f :
+                        d<21 ? 54-12*normal : d<26 ? 36-3*v : 15;
+            shade+=grain*2;
+            if (d>=28) {
+                float c=174-13*v+grain*4+(d<31 ? normal*34 : 0);
+                return {-1,0,0,0,rgb(c+8,c+4,c-10)};
+            }
+            return {-1,0,0,0,rgb(shade,shade+1,shade+2)};
+        }
+        float sheen=std::exp(-4*(v+.83f)*(v+.83f)-2*(u+.45f)*(u+.45f));
+        float light=(1-.32f*r2+sheen)*std::min(1.f,-d/34);
+        uint32_t base=rgb(4+light*9+grain,5+light*11+grain,6+light*13+grain);
+
+        // Inverse barrel distortion. Recompute only on text mode changes.
+        float sx=pad+319.5f+u*(353+14*r2);
+        float sy=pad+(lines-1)*.5f+v*lines*(.557f+.021f*r2);
+        if (sx<0 || sy<0 || sx>=stride-1 || sy>=lines+pad*2-1)
+            return {-1,0,0,0,base};
+        float dx=sx-int(sx), dy=sy-int(sy);
+        float scan=lines==200 ? .13f : .045f;
+        float beam=(1-scan+scan*std::cos(6.2831853f*sy))*(1-.085f*r2);
+        // The vertical spot is narrower than the scanline pitch.
+        dy=dy*dy*(3-2*dy);
+        return {int(sy)*stride+int(sx),dx,dy,beam,base};
+    }
+
+    static Light sample(const Light *p,float dx,float dy) {
+        return (p[0]*(1-dx)+p[1]*dx)*(1-dy)+(p[stride]*(1-dx)+p[stride+1]*dx)*dy;
+    }
+
+    // Separable diffusion through the faceplate. CGA dots are tall, so the
+    // same physical distance spans more dots horizontally than vertically.
+    void diffuse() {
+        int count=int(dots.size());
+        for (int i=3;i<count-3;++i)
+            blur[i]=(dots[i]*4+(dots[i-1]+dots[i+1])*3+
+                     (dots[i-2]+dots[i+2])*2+dots[i-3]+dots[i+3])*(1.f/16);
+        for (int i=stride;i<count-stride;++i)
+            halo[i]=(blur[i]*2+blur[i-stride]+blur[i+stride])*.25f;
+    }
+
+public:
+    explicit CRT(const uint8_t *font) : rom(font),map(width*height),frame(width*height) {}
+
+    const uint32_t *render(const Screen& screen,int rows,int cursor) {
+        if (lines!=rows*8) {
+            lines=rows*8;
+            dots.assign(stride*(lines+2*pad),{});
+            blur=halo=dots;
+            for (int y=0;y<height;++y)
+                for (int x=0;x<width;++x)
+                    map[y*width+x]=optics(x,y);
+        }
+        for (int i=0;i<80*rows;++i) {
+            Cell c=screen[i];
+            Light fg=palette[c.attr&15], bg=palette[c.attr>>4];
+            for (int y=0;y<8;++y) {
+                unsigned bits=rom[c.glyph*8+y];
+                if (i==cursor && y>=6) bits=255;
+                Light *p=&dots[(pad+i/80*8+y)*stride+pad+i%80*8];
+                for (int x=0;x<8;++x) p[x]=(bits&(128>>x))?fg:bg;
+            }
+        }
+        diffuse();
+        for (size_t i=0;i<map.size();++i) {
+            const Sample& p=map[i];
+            uint32_t bg=p.glass;
+            if (p.offset<0) { frame[i]=bg; continue; }
+            Light core=sample(&dots[p.offset],p.dx,p.dy);
+            Light glow=sample(&halo[p.offset],p.dx,p.dy);
+            Light value=core*(1.01f*p.beam)+glow*.19f;
+            frame[i]=rgb((bg>>16)+value.r,((bg>>8)&255)+value.g,(bg&255)+value.b);
+        }
+        return frame.data();
+    }
+};
