@@ -8,7 +8,7 @@ Checks:
   programs   prebuilt sample programs in this repo (Turbo Pascal 3, MSC 1), output compared to baselines
   build      compile, link and run with MSC 1, MSC 3, TASM and QuickBASIC 7.1 from this repo
   x87        tests/test_8087.py (without the dos_compilers tests) and a sample of the test87 vectors
-  dos        DOS handles, timer registers and BIOS cursor tests
+  dos        DOS handles, timer registers, BIOS cursor and keyboard tests
   cpu        test86/runall.py: the edge cases and a sample of the SingleStepTests corpus, plus all
              of it when test86/fetch.py has downloaded it; skipped if test86/test86 hasn't been built (test86/ms.sh)
   disasm     the instruction disassembler against a golden listing, when a C++ compiler is available
@@ -200,7 +200,7 @@ def check_x87(update, work):
 
 def check_dos(update, work):
     counts = []
-    for script in ('tests/test_dos_handles.py', 'tests/test_timer_registers.py', 'tests/test_cursor.py'):
+    for script in ('tests/test_dos_handles.py', 'tests/test_timer_registers.py', 'tests/test_cursor.py', 'tests/test_keyboard.py'):
         out = python_check([script])
         m = re.search(r'Ran (\d+) tests', out)
         counts.append(m.group(1) if m else '?')

@@ -304,11 +304,30 @@ C:\>ntvdm -c -p ttt8086.com
     app exit code:                       0
 ```
 
+### Keyboard input
+
+On Linux and macOS, ntvdm probes interactive terminals for the
+[Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol).
+When supported, key press and release reports drive the BIOS flags at
+0040:0017, INT 16h function 02h and raw scan codes on port 60h. The terminal
+must forward the keys to the application. Disable shortcuts such as Alt menu
+activation if they intercept keys needed by DOS.
+
+Caps Lock and Num Lock come from terminal events. Insert and Scroll Lock
+start off and toggle on key presses. A Linux virtual console uses kernel
+modifier and lock state instead, with shared Shift reported as left Shift.
+
+Older terminals and nested emulators such as ARMOS and RVOS use the legacy
+decoder. It infers Alt from an escape prefix and cannot detect releases.
+Redirected streams skip negotiation. To disable the terminal probe manually,
+run `NTVDM_LEGACY_KEYS=1 ./ntvdm program.exe`.
+
+Windows uses console key events directly, including their lock flags.
+
 ### Linux
 
- * The code assumes VT-100 support is available in your terminal window and
-uses ASCII characters for instead of the MS-DOS code page 437 character set
-which can be ugly. Anyone know how to enable codepage 437 on Linux?
+ * Use a UTF-8 terminal with ANSI cursor positioning and a font that covers
+the DOS line-drawing symbols. The screen renderer translates CP437 to Unicode.
  
  * Linux is case-sensitive and DOS isn't.  To minimize the potential issues
 this causes you can force DOS to use UPPERCASE names by using `-u`.  If you
@@ -316,13 +335,8 @@ still  have problems use a seperate root directory for any DOS applications
 with just uppercase directory and file names. The '-r' argument can be used
 to specify a folder that maps to C:\. e.g. -r:. or -r:.. or -r:/this/that
 
- * Apps that use the Alt key generally work, but you will need to configure
-the terminal application to disable menu access using the Alt key.
-
  * Most DOS applications require lines to end with CR/LF.  Ensure your input
 files have this on Linux systems or applications will fail in odd ways.
-
-Usually View - Keyboard Shortcuts
 
 ![Terminal](terminal-config.png)
  

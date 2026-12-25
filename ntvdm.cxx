@@ -397,7 +397,6 @@ const uint16_t DOS_HANDLE_INVALID = (uint16_t) -1;
 #ifndef _WIN32
 static bool g_forcePathsUpper = false;               // helpful for Linux
 static bool g_forcePathsLower = false;               // helpful for Linux
-static bool g_altPressedRecently = false;            // hack because I can't figure out if ALT is currently pressed
 #endif
 
 bool ValidDOSFilename( char * pc )
@@ -1705,18 +1704,54 @@ bool FreeMemory( uint16_t segment )
     return true;
 } //FreeMemory
 
-#ifdef _WIN32
-bool isPressed( int vkey )
-{
-    SHORT s = GetAsyncKeyState( vkey );
-    return 0 != ( 0x8000 & s );
-} //isPressed
+// BIOS 0040:0017. Only the emulator thread changes this, never the input watcher.
+static uint8_t g_keyboardFlags = 0;
 
-bool keyState( int vkey )
+#ifdef _WIN32
+static bool g_insertDown = false;
+
+static void initialize_keyboard_flags()
 {
-    SHORT s = GetAsyncKeyState( vkey );
-    return 0 != ( 0x1000 & s );
-} //keyState
+    if ( !isatty( fileno( stdin ) ) )
+        return;
+    if ( GetAsyncKeyState( VK_RSHIFT ) & 0x8000 ) g_keyboardFlags |= 1;
+    if ( GetAsyncKeyState( VK_LSHIFT ) & 0x8000 ) g_keyboardFlags |= 2;
+    if ( GetAsyncKeyState( VK_CONTROL ) & 0x8000 ) g_keyboardFlags |= 4;
+    if ( GetAsyncKeyState( VK_MENU ) & 0x8000 ) g_keyboardFlags |= 8;
+    if ( GetKeyState( VK_SCROLL ) & 1 ) g_keyboardFlags |= 0x10;
+    if ( GetKeyState( VK_NUMLOCK ) & 1 ) g_keyboardFlags |= 0x20;
+    if ( GetKeyState( VK_CAPITAL ) & 1 ) g_keyboardFlags |= 0x40;
+}
+
+// Console events carry the lock toggles at the time of the keystroke.
+// GetAsyncKeyState reports held keys, not toggles. Insert is a BIOS toggle.
+static void update_keyboard_flags( const KEY_EVENT_RECORD & k )
+{
+    DWORD state = k.dwControlKeyState;
+    uint8_t shifts = g_keyboardFlags & 3;
+    if ( !( state & SHIFT_PRESSED ) )
+        shifts = 0;
+    else if ( 0x36 == k.wVirtualScanCode || 0x2a == k.wVirtualScanCode )
+    {
+        uint8_t side = ( 0x36 == k.wVirtualScanCode ) ? 1 : 2;
+        shifts = k.bKeyDown ? shifts | side : shifts & ~side;
+    }
+    if ( !shifts && ( state & SHIFT_PRESSED ) )
+        shifts = ( GetAsyncKeyState( VK_RSHIFT ) & 0x8000 ) ? 1 : 2;
+
+    if ( VK_INSERT == k.wVirtualKeyCode )
+    {
+        if ( k.bKeyDown && !g_insertDown ) g_keyboardFlags ^= 0x80;
+        g_insertDown = k.bKeyDown;
+    }
+
+    g_keyboardFlags = ( g_keyboardFlags & 0x80 ) | shifts;
+    if ( state & ( LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED ) ) g_keyboardFlags |= 4;
+    if ( state & ( LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED ) ) g_keyboardFlags |= 8;
+    if ( state & SCROLLLOCK_ON ) g_keyboardFlags |= 0x10;
+    if ( state & NUMLOCK_ON ) g_keyboardFlags |= 0x20;
+    if ( state & CAPSLOCK_ON ) g_keyboardFlags |= 0x40;
+}
 #endif
 
 // DOS editors use the BIOS cursor as a temporary write pointer. Keep BIOS
@@ -1763,25 +1798,6 @@ void init_blankline( uint8_t attribute )
         pbyte[ 2 * x + 1 ] = attribute;
     }
 } //init_blankline
-
-uint8_t get_keyboard_flags_depressed()
-{
-    uint8_t val = 0;
-#ifdef _WIN32
-    val |= ( 0 != isPressed( VK_RSHIFT ) );
-    val |= ( isPressed( VK_LSHIFT ) << 1 );
-    val |= ( ( isPressed( VK_LCONTROL ) || isPressed( VK_RCONTROL ) ) << 2 );
-    val |= ( ( isPressed( VK_LMENU ) || isPressed( VK_RMENU ) ) << 3 ); // alt
-    val |= ( keyState( VK_SCROLL ) << 4 );
-    val |= ( keyState( VK_NUMLOCK ) << 5 );
-    val |= ( keyState( VK_CAPITAL ) << 6 );
-    val |= ( keyState( VK_INSERT ) << 7 );
-#else
-    if ( g_altPressedRecently )
-        val |= ( 1 << 3 );
-#endif
-    return val;
-} //get_keyboard_flags_depressed
 
 #pragma pack( push, 1 )
 struct DOSFCB
@@ -2419,12 +2435,10 @@ const uint8_t ascii_to_scancode[ 128 ] =
      41,  30,  48,  46,  32,  18,  33,  34, // 96   ` a - g
      35,  23,  36,  37,  38,  50,  49,  24, // 104  h - o
      25,  16,  19,  31,  20,  22,  47,  17, // 112  p - w
-     45,  21,  24,  26,  43,  27,  41,  14, // 120  x y z { | } ~ DEL
+     45,  21,  44,  26,  43,  27,  41,  14, // 120  x y z { | } ~ DEL
 };
 
-#ifdef _WIN32
-// A small, host-side queue of raw hardware make/break scancode bytes (bit 7 clear = key down/make,
-// bit 7 set = key up/break), fed directly from Windows console key events -- including standalone
+// A raw make/break queue for Windows and enhanced terminals, including standalone
 // modifier keys (Alt/Ctrl/Shift/CapsLock) that the BIOS/DOS-level path below deliberately swallows.
 // This exists purely so apps that poll I/O port 0x60 directly, bypassing BIOS/DOS entirely (e.g.
 // QuickBASIC 2), see an authentic scancode stream. It's entirely separate from CKbdBuffer, which
@@ -2469,6 +2483,9 @@ class CRawScancodeQueue
 
 static CRawScancodeQueue g_rawScancodes;
 
+static bool g_port60EverRead = false;
+
+#ifdef _WIN32
 // The Windows console can coalesce a modifier keydown (Alt/Ctrl/Shift) into another key's own event,
 // reporting it only via that record's dwControlKeyState instead of ever delivering a standalone
 // KEY_EVENT_RECORD for the modifier itself (observed for Alt+F: only one INPUT_RECORD ever arrives,
@@ -2506,32 +2523,12 @@ void SyncRawModifiers( DWORD controlKeyState )
     }
 } //SyncRawModifiers
 
-// Set the first time a guest reads port 0x60 directly. Until then, apps that never poll port 0x60
-// (the vast majority -- everything using BIOS/DOS keyboard calls) must not have g_rawScancodes'
-// fullness influence int9 scheduling below, since nothing will ever Pop() from that queue for them
-// and it would otherwise get stuck non-empty forever, causing a runaway int9 flood.
-static bool g_port60EverRead = false;
+#endif
 
-bool process_key_event( INPUT_RECORD & rec, uint8_t & asciiChar, uint8_t & scancode )
+static bool translate_key( uint8_t & asciiChar, uint8_t & scancode, bool fshift, bool fctrl, bool falt )
 {
-    if ( KEY_EVENT != rec.EventType )
-        return false;
-
-    if ( !rec.Event.KeyEvent.bKeyDown )
-        return false;
-
-    asciiChar = rec.Event.KeyEvent.uChar.AsciiChar;
-    scancode = (uint8_t) rec.Event.KeyEvent.wVirtualScanCode;
-    const uint8_t asc = asciiChar; // non-writable shorthand
+    const uint8_t asc = asciiChar;
     const uint8_t sc = scancode;
-
-    // don't pass back just an Alt/ctrl/shift/capslock without another character
-    if ( ( 0 == asc ) && ( 0x38 == sc || 0x1d == sc || 0x2a == sc || 0x3a == sc || 0x36 == sc ) )
-        return false;
-
-    bool fshift = ( 0 != ( rec.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED ) );
-    bool fctrl = ( 0 != ( rec.Event.KeyEvent.dwControlKeyState & ( LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED ) ) );
-    bool falt = ( 0 != ( rec.Event.KeyEvent.dwControlKeyState & ( LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED ) ) );
 
     tracer.Trace( "    process key event sc/asc %02x%02x, shift %d, ctrl %d, alt %d\n", sc, asc, fshift, fctrl, falt );
 
@@ -2694,6 +2691,22 @@ bool process_key_event( INPUT_RECORD & rec, uint8_t & asciiChar, uint8_t & scanc
     }
 
     return true;
+} //translate_key
+
+#ifdef _WIN32
+bool process_key_event( INPUT_RECORD & rec, uint8_t & asciiChar, uint8_t & scancode )
+{
+    if ( KEY_EVENT != rec.EventType || !rec.Event.KeyEvent.bKeyDown )
+        return false;
+    const KEY_EVENT_RECORD & k = rec.Event.KeyEvent;
+    asciiChar = k.uChar.AsciiChar;
+    scancode = (uint8_t) k.wVirtualScanCode;
+    if ( !asciiChar && ( 0x38 == scancode || 0x1d == scancode || 0x2a == scancode ||
+                         0x36 == scancode || 0x3a == scancode || 0x45 == scancode || 0x46 == scancode ) )
+        return false;
+    return translate_key( asciiChar, scancode, k.dwControlKeyState & SHIFT_PRESSED,
+                          k.dwControlKeyState & ( LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED ),
+                          k.dwControlKeyState & ( LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED ) );
 } //process_key_event
 
 bool peek_keyboard( uint8_t & asciiChar, uint8_t & scancode )
@@ -2731,20 +2744,16 @@ bool peek_keyboard( uint8_t & asciiChar, uint8_t & scancode )
                 return true;
             }
 
-            // A port-60 poller (e.g. QuickBASIC 2) needs even "unused" transitions -- key-ups and bare
-            // modifiers -- retired via consume_keyboard() below, not silently discarded by the
-            // FlushConsoleInputBuffer() call beneath. Without this, key-up scancodes never reach the raw
-            // queue at all, since process_key_event() only reports "used" for translated key-downs.
-            if ( g_port60EverRead && ( KEY_EVENT == records[ x ].EventType ) )
+            // Even releases and standalone modifiers update the BIOS flags.
+            if ( KEY_EVENT == records[ x ].EventType || FOCUS_EVENT == records[ x ].EventType )
                 return true;
         }
     }
 
-    // If none of the records were useful then clear them out.
-    // There is a race condition where newly added events can be lost here. But that's not likely.
-
-    if ( 0 != numRead )
-        FlushConsoleInputBuffer( g_hConsoleInput );
+    // Retire only the non-key records we examined. A newly arriving key
+    // must not be discarded between the peek and the read.
+    if ( numRead )
+        ReadConsoleInput( g_hConsoleInput, records, numRead, &numRead );
 
     return false;
 } //peek_keyboard
@@ -2796,7 +2805,7 @@ void InjectKeystrokes()
         {
             char ch = 0x7f & result;
             tracer.Trace( "  adding redirected character %02x to keyboard buffer\n", ch );
-            kbd_buf.Add( ch, ascii_to_scancode[ ch ] );
+            kbd_buf.Add( ch, ch < 128 ? ascii_to_scancode[ ch ] : 0 );
         }
         else
             g_redirectedInputEOF.store( true, memory_order_relaxed );
@@ -2842,6 +2851,7 @@ void consume_keyboard()
 
                     if ( KEY_EVENT == records[ x ].EventType )
                     {
+                        update_keyboard_flags( records[ x ].Event.KeyEvent );
                         SyncRawModifiers( records[ x ].Event.KeyEvent.dwControlKeyState );
 
                         WORD vk = records[ x ].Event.KeyEvent.wVirtualKeyCode;
@@ -2854,7 +2864,12 @@ void consume_keyboard()
                             g_rawScancodes.Push( rawScancode );
                         }
                     }
-
+                    else if ( FOCUS_EVENT == records[ x ].EventType && !records[ x ].Event.FocusEvent.bSetFocus )
+                    {
+                        g_keyboardFlags &= 0xf0;
+                        g_insertDown = false;
+                    }
+                    cpu.setmbyte( 0x40, 0x17, g_keyboardFlags );
                     bool used = process_key_event( records[ x ], asciiChar, scancode );
                     if ( !used )
                         continue;
@@ -2873,13 +2888,14 @@ void InjectKeystrokes()
 {
 } //InjectKeystrokes
 
-// broken cases on Linux:
+#include "terminal_keyboard.hxx"
+
+// Limitations of legacy terminal input without key-release events:
 // - no way to determine if keypad + is from the keypad and not the plus key (Brief is sad)
 // - linux maps tab, ctrl+enter, and enter to ^i, ^j, and ^m. so those ctrl characters can't return what they should for DOS
 // - linux returns sc/ascii 0f09 for both TAB and ^TAB, so they can't be distinguished. But DOS does nothing for ^TAB anyway.
-// - no global way to track if the ALT key is currently down, so the hacks below with g_altPressedRecently exist.
+// - Alt is inferred from the escape prefix until the next input.
 // - ^[ comes through as just an ESC with no indication that the [ key was pressed
-// - this is perhaps the ugliest code ever; I must refactor it.
 // - ^; comes through as a plain ESC
 // helpful: http://www.osfree.org/docs/cmdref/cmdref.2.0476.php
 
@@ -2890,24 +2906,38 @@ void consume_keyboard()
     const uint8_t SHIFT_DOWN = 50;
     const uint8_t MODIFIER_DOWN = 59;
     CKbdBuffer kbd_buf;
-    g_altPressedRecently = false;
-
-    while ( !kbd_buf.IsFull() && g_consoleConfig.portable_kbhit() )
+    if ( g_kitty )
     {
-        uint8_t asciiChar = 0xff & g_consoleConfig.portable_getch();
-        uint8_t scanCode = ascii_to_scancode[ asciiChar ];
+        while ( !kbd_buf.IsFull() && terminal_ready() )
+        {
+            TerminalKey key;
+            int c = terminal_byte();
+            if ( c < 0 ) break;
+            if ( decode_terminal_key( (uint8_t) c, key ) )
+                terminal_key( key, kbd_buf );
+        }
+        cpu.setmbyte( 0x40, 0x17, g_keyboardFlags );
+        return;
+    }
+    if ( !g_linuxVC && terminal_ready() )
+        g_keyboardFlags &= 0xf0;
+
+    while ( !kbd_buf.IsFull() && terminal_ready() )
+    {
+        uint8_t asciiChar = 0xff & terminal_byte();
+        uint8_t scanCode = asciiChar < 128 ? ascii_to_scancode[ asciiChar ] : 0;
         tracer.Trace( "    consumed ascii %02x, scancode %02x\n", asciiChar, scanCode );
         if ( 27 == asciiChar ) // escape
         {
-            if ( g_consoleConfig.portable_kbhit() )
+            if ( terminal_ready() )
             {
-                uint8_t secondAscii = g_consoleConfig.portable_getch();
+                uint8_t secondAscii = terminal_byte();
                 tracer.Trace( "    secondAscii: '%c' == %d\n", secondAscii, secondAscii );
                 if ( '[' == secondAscii )
                 {
-                    if ( g_consoleConfig.portable_kbhit() )
+                    if ( terminal_ready() )
                     {
-                        uint8_t thirdAscii = g_consoleConfig.portable_getch();
+                        uint8_t thirdAscii = terminal_byte();
                         tracer.Trace( "    thirdAscii: '%c' == %d\n", thirdAscii, thirdAscii );
                         if ( 'D' == thirdAscii )
                             kbd_buf.Add( 0, 75 ); // left arrow
@@ -2919,39 +2949,39 @@ void consume_keyboard()
                             kbd_buf.Add( 0, 72 ); // up arrow
                         else if ( '1' == thirdAscii ) // F5-F8
                         {
-                            uint8_t fnumber = g_consoleConfig.portable_getch();
+                            uint8_t fnumber = terminal_byte();
                             tracer.Trace( "    f5-f8 fnumber: %d\n", fnumber );
-                            uint8_t following = g_consoleConfig.portable_getch(); // discard the following character
+                            uint8_t following = terminal_byte(); // discard the following character
                             tracer.Trace( "    following character: %d\n", following );
 
                             if ( MODIFIER_DOWN == following ) // ALT/CTRL depressed for F5-F8
                             {
-                                int nextA = g_consoleConfig.portable_getch(); // consume yet more
+                                int nextA = terminal_byte(); // consume yet more
                                 tracer.Trace( "    nextA: %d\n", nextA );
 
                                 if ( 53 == fnumber )
                                 {
-                                    int nextB = g_consoleConfig.portable_getch(); // consume yet more
+                                    int nextB = terminal_byte(); // consume yet more
                                     tracer.Trace( "    nextB: %d\n", nextB );
                                     if ( CTRL_DOWN == nextA )
                                         kbd_buf.Add( 0, 98 ); // CTRL
                                     else if ( ALT_DOWN == nextA )
                                     {
                                         kbd_buf.Add( 0, 108 ); // ALT
-                                        g_altPressedRecently = true;
+                                        g_keyboardFlags |= 8;
                                     }
                                     else if ( SHIFT_DOWN == nextA )
                                         kbd_buf.Add( 0, 88 ); // F5
                                 }
                                 else if ( fnumber >= 55 && fnumber <= 57 )
                                 {
-                                    int nextB = g_consoleConfig.portable_getch(); // consume yet more
+                                    int nextB = terminal_byte(); // consume yet more
                                     if ( CTRL_DOWN == nextA )
                                         kbd_buf.Add( 0, fnumber + 44 ); // CTRL
                                     else if ( ALT_DOWN == nextA )
                                     {
                                         kbd_buf.Add( 0, fnumber + 54 ); // ALT
-                                        g_altPressedRecently = true;
+                                        g_keyboardFlags |= 8;
                                     }
                                     else if ( SHIFT_DOWN == nextA )
                                         kbd_buf.Add( 0, fnumber + 34 ); // SHIFT
@@ -2959,8 +2989,8 @@ void consume_keyboard()
                             }
                             else if ( ALT_DOWN == following ) // ALT depressed for F1-F4, HOME, etc.
                             {
-                                g_altPressedRecently = true;
-                                int next = g_consoleConfig.portable_getch();
+                                g_keyboardFlags |= 8;
+                                int next = terminal_byte();
                                 tracer.Trace( "    next: %d\n", next );
                                 if ( next >= 80 && next <= 83 ) // F1-F4
                                     kbd_buf.Add( 0, next + 24 );
@@ -2981,7 +3011,7 @@ void consume_keyboard()
                             }
                             else if ( CTRL_DOWN == following ) // CTRL depressed for F1-F4, etc.
                             {
-                                int next = g_consoleConfig.portable_getch();
+                                int next = terminal_byte();
                                 tracer.Trace( "    next: %d\n", next );
                                 if ( 68 == next ) // left
                                     kbd_buf.Add( 0, 115 );
@@ -3002,7 +3032,7 @@ void consume_keyboard()
                             }
                             else if ( SHIFT_DOWN == following ) // SHIFT pressed for F1-F4, etc.
                             {
-                                int next = g_consoleConfig.portable_getch();
+                                int next = terminal_byte();
                                 tracer.Trace( "    next: %d\n", next );
                                 if ( 68 == next ) // left
                                     kbd_buf.Add( 52, 75 );
@@ -3033,27 +3063,30 @@ void consume_keyboard()
                         }
                         else if ( '2' == thirdAscii ) // INS + F9-F12
                         {
-                            uint8_t fnumber = g_consoleConfig.portable_getch();
+                            uint8_t fnumber = terminal_byte();
                             tracer.Trace( "    ins + f9-f12 fnumber: %d\n", fnumber );
                             if ( 126 == fnumber )
+                            {
+                                g_keyboardFlags ^= 0x80;
                                 kbd_buf.Add( 0, 82 ); // INS
+                            }
                             else
                             {
                                 int next = 0;
                                 if ( fnumber < 121 )
-                                    next = g_consoleConfig.portable_getch();
+                                    next = terminal_byte();
 
                                 tracer.Trace( "    next %d\n", next );
 
                                 if ( MODIFIER_DOWN == next ) // ALT/CTRL is pressed
                                 {
-                                    int nextA = g_consoleConfig.portable_getch();
-                                    int nextB = g_consoleConfig.portable_getch();
+                                    int nextA = terminal_byte();
+                                    int nextB = terminal_byte();
                                     tracer.Trace( "    nextA: %d, nextB: %d\n", nextA, nextB );
 
                                     if ( ALT_DOWN == nextA ) // ALT
                                     {
-                                        g_altPressedRecently = true;
+                                        g_keyboardFlags |= 8;
                                         if ( 48 == fnumber )
                                             kbd_buf.Add( 0, 112 );
                                         else if ( 49 == fnumber )
@@ -3094,14 +3127,14 @@ void consume_keyboard()
                                 }
                                 else if ( 51 == next )
                                 {
-                                    uint8_t nextA = g_consoleConfig.portable_getch();
+                                    uint8_t nextA = terminal_byte();
                                     tracer.Trace( "    nextA: %d\n", nextA );
                                     kbd_buf.Add( 0, 162 ); // ALT + INS
-                                    g_altPressedRecently = true;
+                                    g_keyboardFlags |= 8;
                                 }
                                 else if ( 53 == next )
                                 {
-                                    uint8_t nextA = g_consoleConfig.portable_getch();
+                                    uint8_t nextA = terminal_byte();
                                     tracer.Trace( "    nextA: %d\n", nextA );
                                     kbd_buf.Add( 0, 146 ); // INS
                                 }
@@ -3124,17 +3157,17 @@ void consume_keyboard()
                         }
                         else if ( '3' == thirdAscii ) // DEL
                         {
-                            uint8_t nextA = g_consoleConfig.portable_getch();
+                            uint8_t nextA = terminal_byte();
                             tracer.Trace( "    nextA for DEL: %d\n", nextA );
                             if ( MODIFIER_DOWN == nextA )
                             {
-                                uint8_t nextB = g_consoleConfig.portable_getch();
-                                uint8_t nextC = g_consoleConfig.portable_getch();
+                                uint8_t nextB = terminal_byte();
+                                uint8_t nextC = terminal_byte();
                                 tracer.Trace( "    DEL nextB %d, nextC %d\n", nextB, nextC );
                                 if ( ALT_DOWN == nextB )
                                 {
                                     kbd_buf.Add( 0, 163 ); // ALT + DEL  // MS-DOS ignores this keystroke
-                                    g_altPressedRecently = true;
+                                    g_keyboardFlags |= 8;
                                 }
                                 else if ( CTRL_DOWN == nextB )
                                     kbd_buf.Add( 0, 147 ); // CTRL + DEL  // MS-DOS ignores this keystroke
@@ -3148,19 +3181,19 @@ void consume_keyboard()
                         }
                         else if ( '5' == thirdAscii ) // pgup
                         {
-                            uint8_t nextA = g_consoleConfig.portable_getch();
+                            uint8_t nextA = terminal_byte();
                             tracer.Trace( "    nextA for pgup: %d\n", nextA );
                             if ( MODIFIER_DOWN == nextA )
                             {
-                                uint8_t nextB = g_consoleConfig.portable_getch();
-                                uint8_t nextC = g_consoleConfig.portable_getch();
+                                uint8_t nextB = terminal_byte();
+                                uint8_t nextC = terminal_byte();
                                 tracer.Trace( "    nextB: %d, nextC %d\n", nextB, nextC );
                                 if ( CTRL_DOWN == nextB ) // CTRL
                                     kbd_buf.Add( 0, 132 ); // CTRL + pgup
                                 else if ( ALT_DOWN == nextB ) // ALT
                                 {
                                     kbd_buf.Add( 0, 153 ); // ALT + pgup
-                                    g_altPressedRecently = true;
+                                    g_keyboardFlags |= 8;
                                 }
                                 else if ( SHIFT_DOWN == nextB )
                                     kbd_buf.Add( 57, 73 ); // SHIFT + pgup
@@ -3170,19 +3203,19 @@ void consume_keyboard()
                         }
                         else if ( '6' == thirdAscii ) // pgdown
                         {
-                            uint8_t nextA = g_consoleConfig.portable_getch();
+                            uint8_t nextA = terminal_byte();
                             tracer.Trace( "    nextA for pgup: %d\n", nextA );
                             if ( MODIFIER_DOWN == nextA )
                             {
-                                uint8_t nextB = g_consoleConfig.portable_getch();
-                                uint8_t nextC = g_consoleConfig.portable_getch();
+                                uint8_t nextB = terminal_byte();
+                                uint8_t nextC = terminal_byte();
                                 tracer.Trace( "    nextB: %d, nextC %d\n", nextB, nextC );
                                 if ( CTRL_DOWN == nextB ) // CTRL
                                     kbd_buf.Add( 0, 118 );
                                 else if ( ALT_DOWN == nextB ) // ALT
                                 {
                                     kbd_buf.Add( 0, 161 ); // ALT + pgdown
-                                    g_altPressedRecently = true;
+                                    g_keyboardFlags |= 8;
                                 }
                                 else if ( SHIFT_DOWN == nextB )
                                     kbd_buf.Add( 51, 81 );
@@ -3202,15 +3235,14 @@ void consume_keyboard()
                     else
                     {
                         kbd_buf.Add( 0, 26 ); // ALT '['
-                        g_altPressedRecently = true;
+                        g_keyboardFlags |= 8;
                     }
                 }
                 else if ( secondAscii <= 'z' && secondAscii >= 'a' )
                 {
                     // ALT + a through z
 
-                    // somewhat massive hack because I don't know how to tell if ALT is pressed on Linux
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
 
                     if ( 'i' == secondAscii )
                         scanCode = 0x17;
@@ -3225,7 +3257,7 @@ void consume_keyboard()
                 }
                 else if ( 'O' == secondAscii ) // F1-F4 and keypad
                 {
-                    uint8_t fnumber = g_consoleConfig.portable_getch();
+                    uint8_t fnumber = terminal_byte();
                     tracer.Trace( "f1-f4 fnumber: %d\n", fnumber );
 
                     if ( fnumber >= 80 && fnumber <= 83 ) // 80-83 map to scancode 59-62
@@ -3248,60 +3280,60 @@ void consume_keyboard()
                 else if ( '\\' == secondAscii )
                 {
                     kbd_buf.Add( 0, 38 ); // ALT '\\'
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
                 }
                 else if ( ';' == secondAscii )
                 {
                     kbd_buf.Add( 0, 39 ); // ALT ';'
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
                 }
                 else if ( ']' == secondAscii )
                 {
                     kbd_buf.Add( 0, 27 ); // ALT ']'
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
                 }
                 else if ( '-' == secondAscii )
                 {
                     kbd_buf.Add( 0, 130 ); // ALT '-' (normal and numeric keypad, can't distinguish)
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
                 }
                 else if ( '=' == secondAscii )
                 {
                     kbd_buf.Add( 0, 131 ); // ALT '='
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
                 }
                 else if ( '*' == secondAscii )
                 {
                     kbd_buf.Add( 0, 55 ); // ALT '*'
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
                 }
                 else if ( 127 == secondAscii ) // ALT + DEL   // MS-DOS ignores this keystroke
                 {
                     kbd_buf.Add( 0, 14 );
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
                 }
                 else if ( '+' == secondAscii ) // ALT + numeric keypad +
                 {
                     kbd_buf.Add( 0, 78 );
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
                 }
                 else if ( ',' == secondAscii || '.' == secondAscii || '/' == secondAscii || '\'' == secondAscii || '`' == secondAscii )
                     tracer.Trace( "  swallowing ALT + character '%c' == %d\n", secondAscii, secondAscii );
                 else if ( '0' == secondAscii )
                 {
                     kbd_buf.Add( 0, 129 ); // digit 0
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
                 }
                 else if ( secondAscii >= '1' && secondAscii <= '9' )
                 {
                     kbd_buf.Add( 0, 120 + secondAscii - '1' ); // digits 1-9
-                    g_altPressedRecently = true;
+                    g_keyboardFlags |= 8;
                 }
                 else
                 {
                     tracer.Trace( "unknown ESC second character %d == '%c'\n", secondAscii, secondAscii );
                     kbd_buf.Add( asciiChar, scanCode );
-                    kbd_buf.Add( secondAscii, ascii_to_scancode[ secondAscii ] );
+                    kbd_buf.Add( secondAscii, secondAscii < 128 ? ascii_to_scancode[ secondAscii ] : 0 );
                 }
             }
             else
@@ -3325,12 +3357,12 @@ void consume_keyboard()
     }
 
     uint8_t * pbiosdata = cpu.flat_address8( 0x40, 0 );
-    pbiosdata[ 0x17 ] = get_keyboard_flags_depressed();
+    pbiosdata[ 0x17 ] = g_keyboardFlags;
 } //consume_keyboard
 
 bool peek_keyboard( uint8_t & asciiChar, uint8_t & scancode )
 {
-    if ( g_consoleConfig.portable_kbhit() )
+    if ( terminal_ready() )
     {
         if ( g_UseOneThread )
             g_KbdPeekAvailable = true; // make sure an int9 gets scheduled
@@ -3427,10 +3459,17 @@ uint8_t i8086_invoke_in_byte( uint16_t port )
     else if ( 0x60 == port ) // keyboard data
     {
         tracer.Trace( "  invoke_in_byte port 60 keyboard data\n" );
-#ifdef _WIN32
+#ifndef _WIN32
+        if ( !g_kitty )
+        {
+            uint8_t asciiChar, scancode;
+            // Legacy terminals cannot report releases. Avoid stuck auto-repeat.
+            return peek_keyboard( asciiChar, scancode ) ? ( scancode | 0x80 ) : 0x80;
+        }
+#endif
         // Apps that poll this port directly, bypassing BIOS/DOS entirely (e.g. QuickBASIC 2), get an
         // authentic make (bit 7 clear) / break (bit 7 set) scancode stream here, including standalone
-        // modifier keys -- fed by process_key_event into a queue kept separate from CKbdBuffer, so
+        // modifier keys -- fed into a queue kept separate from CKbdBuffer, so
         // BIOS/DOS-level reads (int16/int21) are unaffected by this.
         g_port60EverRead = true;
         uint8_t rawScancode;
@@ -3440,18 +3479,6 @@ uint8_t i8086_invoke_in_byte( uint16_t port )
             return rawScancode;
         }
         return 0x80; // nothing new to report
-#else
-        uint8_t asciiChar, scancode;
-        if ( peek_keyboard( asciiChar, scancode ) )
-        {
-            // lie and say keyup so apps like Works v3 don't auto-repeat until the next keydown. but this breaks quickb2
-            scancode |= 0x80;
-            tracer.Trace( "  invoke_in_byte, port %02x peeked a character and is returning scancode %02x\n", port, scancode );
-            return scancode;
-        }
-        else
-            return 0x80;
-#endif
     }
     else if ( 0x61 == port ) // keyboard controller port
     {
@@ -4686,7 +4713,7 @@ void handle_int_10( uint8_t c )
 void handle_int_16( uint8_t c )
 {
     uint8_t * pbiosdata = cpu.flat_address8( 0x40, 0 );
-    pbiosdata[ 0x17 ] = get_keyboard_flags_depressed();
+    pbiosdata[ 0x17 ] = g_keyboardFlags;
 
     CKbdBuffer kbd_buf;
 
@@ -5208,7 +5235,7 @@ void handle_int_21( uint8_t c )
             // character input. block until a keystroke is available.
 
             uint8_t * pbiosdata = cpu.flat_address8( 0x40, 0 );
-            pbiosdata[ 0x17 ] = get_keyboard_flags_depressed();
+            pbiosdata[ 0x17 ] = g_keyboardFlags;
 
             if ( g_use80xRowsMode)
                 UpdateDisplay();
@@ -5322,7 +5349,7 @@ void handle_int_21( uint8_t c )
             // character input. block until a keystroke is available.
 
             uint8_t * pbiosdata = cpu.flat_address8( 0x40, 0 );
-            pbiosdata[ 0x17 ] = get_keyboard_flags_depressed();
+            pbiosdata[ 0x17 ] = g_keyboardFlags;
 
             if ( g_use80xRowsMode)
                 UpdateDisplay();
@@ -9049,9 +9076,9 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
                 }
                 else
                 {
-                    // Not peek_keyboard(): it checks keys already read and decoded (aReady), which
-                    // the emulator thread changes without a lock. Only ask Windows if input is waiting.
-                    keystrokeAvailable = g_consoleConfig.console_input_pending();
+                    // _kbhit ignores standalone modifiers and key-up events.
+                    DWORD pending = 0;
+                    keystrokeAvailable = GetNumberOfConsoleInputEvents( g_hConsoleInput, &pending ) && pending;
                 }
 
                 if ( keystrokeAvailable )
@@ -9883,6 +9910,12 @@ int main( int argc, char * argv[] )
             PerhapsFlipTo80xRows();
         }
 
+#ifdef _WIN32
+        initialize_keyboard_flags();
+#else
+        start_terminal_keyboard();
+#endif
+        cpu.setmbyte( 0x40, 0x17, g_keyboardFlags );
         g_haltExecution = false;
         cpu.set_interrupt( true ); // DOS starts apps with interrupts enabled
         cpu.enable_interrupt_syscall( true ); // call back to ntvdm on i8086_interrupt_syscall
@@ -9937,6 +9970,14 @@ int main( int argc, char * argv[] )
             if ( !g_InEmulator || ( 0 == ( dailyTimerCheckCount++ & 0x3f ) ) )
                 *pDailyTimer = GetBiosDailyTimer(); // apps (like brief) look here even if no timer interrupts happen because they aren't hooked
 
+#ifdef NTVDM_LINUX_VC
+            if ( g_linuxVC )
+            {
+                static CDuration poll;
+                if ( poll.HasTimeElapsedMS( 10 ) )
+                    poll_linux_console();
+            }
+#endif
             // check interrupt enable and trap flags externally to avoid side effects in the emulator
 
             if ( cpu.get_interrupt() && !cpu.get_trap() )
@@ -9964,28 +10005,16 @@ int main( int argc, char * argv[] )
                 // BIOS/DOS calls) never Pop() from g_rawScancodes, so it would otherwise fill up and
                 // stay non-empty forever, causing a runaway int9 flood for every other app.
 
-#ifdef _WIN32
                 bool kbdIntNeeded = g_KbdPeekAvailable || ( g_port60EverRead && !g_rawScancodes.IsEmpty() );
-#else
-                bool kbdIntNeeded = g_KbdPeekAvailable;
-#endif
 
                 if ( kbdIntNeeded && !g_int9_pending )
                 {
-#ifdef _WIN32
-                    // A guest that hooks int9 itself (e.g. QuickBASIC 2) and reads port 60 directly never
-                    // runs ntvdm's internal default int9 handler, which is the only other place that calls
-                    // consume_keyboard() to actually remove the event from the Windows console input queue
-                    // (peek_keyboard(), used to detect it, is non-destructive). Without this, the same stale
-                    // event gets rediscovered by the peek thread forever. Called unconditionally, not gated
-                    // on g_port60EverRead: that flag only flips true partway through servicing the very
-                    // first int9 a port-60 poller receives, so gating this call on it would miss pushing
-                    // that first keystroke's raw scancode(s) in time. Harmless for every other app too: any
-                    // event found here gets pushed into g_rawScancodes and CKbdBuffer as normal, and if a
-                    // BIOS/DOS-level int9 handler runs afterward, its own consume_keyboard() call just
-                    // finds nothing new pending.
-                    consume_keyboard();
+                    // A guest may handle IRQ1 itself and read port 60h on its first
+                    // interrupt. Queue the raw transitions before transferring control.
+#ifndef _WIN32
+                    if ( g_kitty )
 #endif
+                        consume_keyboard();
                     tracer.Trace( "%llu main loop: scheduling an int 9 -- keyboard\n", time_since_last() );
                     cpu.external_interrupt( 9 );
                     g_int9_pending = true;
@@ -10022,6 +10051,7 @@ int main( int argc, char * argv[] )
             peekKbdThread->EndThread();
 
 #ifndef _WIN32
+        end_terminal_keyboard();
         if ( g_hostCursorHidden )
             g_consoleConfig.SetCursorInfo( 100 );
 #endif
