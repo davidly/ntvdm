@@ -52,7 +52,7 @@ class ConsoleConfiguration
 
         static void ConvertRedirectedLFToCR( bool c ) { s_convert_redirected_LF_to_CR = c; }
 
-        void EstablishConsoleOutput( int16_t width = 80, int16_t height = 24 )
+        void EstablishConsoleOutput( int16_t width = 80, int16_t height = 24, bool utf8 = false )
         {
             if ( outputEstablished )
                 return;
@@ -488,7 +488,7 @@ class ConsoleConfiguration
             #endif
         } //MakeKeyboardInputRaw
 
-        void EstablishConsoleOutput( int16_t width = 80, int16_t height = 24 )
+        void EstablishConsoleOutput( int16_t width = 80, int16_t height = 24, bool utf8 = false )
         {
             tracer.Trace( "  EstablishConsoleOutput width %u height %u, outputEstablished %d\n", width, height, outputEstablished );
             if ( outputEstablished )
@@ -496,15 +496,16 @@ class ConsoleConfiguration
 
             #ifdef _WIN32
                 GetConsoleCursorInfo( consoleOutputHandle, &oldCursorInfo );
+                // UTF-8 guests also need the correct code page without a window resize.
+                oldOutputCP = GetConsoleOutputCP();
+                if ( oldOutputCP && ( utf8 || width ) && isatty( fileno( stdout ) ) )
+                    SetConsoleOutputCP( utf8 ? CP_UTF8 : 437 );
         
                 if ( 0 != width )
                 {
                     oldWindowPlacement.length = sizeof oldWindowPlacement;
                     GetWindowPlacement( GetConsoleWindow(), &oldWindowPlacement );
 
-                    oldOutputCP = GetConsoleOutputCP();
-                    SetConsoleOutputCP( 437 );
-                
                     oldScreenInfo.cbSize = sizeof oldScreenInfo;
                     GetConsoleScreenBufferInfoEx( consoleOutputHandle, &oldScreenInfo );
                 
@@ -551,7 +552,7 @@ class ConsoleConfiguration
                 DWORD dwMode = 0;
                 GetConsoleMode( consoleOutputHandle, &dwMode );
                 oldOutputConsoleMode = dwMode;
-                dwMode |= ( ENABLE_VIRTUAL_TERMINAL_PROCESSING | ENABLE_WINDOW_INPUT );
+                dwMode |= ( ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN );
                 tracer.Trace( "old and new console output mode: %04x, %04x\n", oldOutputConsoleMode, dwMode );
                 SetConsoleMode( consoleOutputHandle, dwMode );
             #else
@@ -598,7 +599,8 @@ class ConsoleConfiguration
                     SendClsSequence();
 
                 #ifdef _WIN32
-                    SetConsoleOutputCP( oldOutputCP );
+                    if ( oldOutputCP )
+                        SetConsoleOutputCP( oldOutputCP );
                     SetConsoleCursorInfo( consoleOutputHandle, & oldCursorInfo );
     
                     if ( 0 != setWidth )

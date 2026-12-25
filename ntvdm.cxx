@@ -632,7 +632,6 @@ const char * DOSToHostPath( const char * p )
 } //DOSToHostPath
 
 #ifdef _WIN32
-static HANDLE g_hConsoleOutput = 0;                // the Windows console output handle
 static HANDLE g_hConsoleInput = 0;                 // the Windows console input handle
 static HANDLE g_heventKeyStroke;
 // _read() on redirected stdin does not set the CRT FILE EOF indicator.
@@ -1720,18 +1719,20 @@ bool keyState( int vkey )
 } //keyState
 #endif
 
-void UpdateScreenCursorPosition( uint8_t row, uint8_t col )
+// DOS editors use the BIOS cursor as a temporary write pointer. Keep BIOS
+// state current, but present the final position only when we paint a frame.
+static bool g_displayPending = false;
+static bool g_hostCursorHidden = false;
+static steady_clock::time_point g_displayDeadline;
+
+void ScheduleDisplayUpdate()
 {
-    //tracer.Trace( "  updating screen cursor position to %d %d\n", row, col );
-    assert( g_use80xRowsMode );
-#ifdef _WIN32
-    COORD pos = { col, row };
-    SetConsoleCursorPosition( g_hConsoleOutput, pos );
-#else
-    printf( "\x1b[%d;%dH", row + 1, col + 1 );    // vt-100 row/col are 1-based
-    fflush( stdout );
-#endif
-} //UpdateScreenCursorPosition
+    if ( !g_displayPending )
+    {
+        g_displayPending = true;
+        g_displayDeadline = steady_clock::now() + milliseconds( 16 );
+    }
+}
 
 void GetCursorPosition( uint8_t & row, uint8_t & col, uint8_t displayPage )
 {
@@ -1748,17 +1749,9 @@ void SetCursorPosition( uint8_t row, uint8_t col, uint8_t displayPage )
     cursordata[ 0 ] = col;
     cursordata[ 1 ] = row;
 
-    if ( g_use80xRowsMode )
-        UpdateScreenCursorPosition( row, col );
+    if ( g_use80xRowsMode && displayPage == GetActiveDisplayPage() )
+        ScheduleDisplayUpdate();
 } //SetCursorPosition
-
-void UpdateScreenCursorPosition()
-{
-    assert( g_use80xRowsMode );
-    uint8_t row, col;
-    GetCursorPosition( row, col, GetActiveDisplayPage() );
-    UpdateScreenCursorPosition( row, col );
-} //UpdateScreenCursorPosition
 
 void init_blankline( uint8_t attribute )
 {
@@ -2040,20 +2033,8 @@ void traceDisplayBufferAsHex()
     }
 } //traceDisplayBufferAsHex
 
-// hacks for a bug in Windows Terminal, which treats these lower characters as control. It used to be just
-// a handlful of them, but a recent regression (noticed Dec 2024) impact nearly all of them.
-// and now in May 2025 I see Microsoft regressed yet more of the characters including 0x1e and 0x1f.
-// see this for the original issue: https://github.com/dotnet/runtime/issues/80644
-
-static const wchar_t CP437_to_Unicode_Windows_Hack[ 32 ] =
-{
-    0x0020, 0x263a, 0x263b, 0x2665, 0x2666, 0x2663, 0x2660, 0x00b7, 0x00b7, 0x00b7, 0x00b7, 0x00b7, 0x00b7, 0x00b7, 0x00b7, 0x00b7,
-    0x2265, 0x2264, 0x007c, 0x203c, 0x00b6, 0x00a7, 0x25ac, 0x007c, 0x007c, 0x007c, 0x002d, 0x002d, 0x221f, 0x2194, 0x007c, 0x007c,
-};
-
-// Map 0000 to ' ' for display purposes. It only happens if a DOS app has a bug and tries to display character 0. Like brief.exe.
-// This table otherwise comes from the Wikipedia page on cp 437.
-
+// DOS screen glyphs, including the graphical symbols in the control range.
+// Cell zero is blank. These mappings do not apply to teletype output.
 static const wchar_t CP437_to_Unicode[ 256 ] =
 { //     0                               4                               8                               c
     0x0020, 0x263a, 0x263b, 0x2665, 0x2666, 0x2663, 0x2660, 0x2022, 0x25d8, 0x25cb, 0x25d9, 0x2642, 0x2640, 0x266a, 0x266b, 0x263c, // 0
@@ -2070,51 +2051,9 @@ static const wchar_t CP437_to_Unicode[ 256 ] =
     0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556, 0x2555, 0x2563, 0x2551, 0x2557, 0x255d, 0x255c, 0x255b, 0x2510, // 176
     0x2514, 0x2534, 0x252c, 0x251c, 0x2500, 0x253c, 0x255e, 0x255f, 0x255a, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256c, 0x2567, // 192
     0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256b, 0x256a, 0x2518, 0x250c, 0x2588, 0x2584, 0x258c, 0x2590, 0x2580, // 208
-    0x03b1, 0x03b2, 0x0393, 0x03c0, 0x03a3, 0x03c3, 0x00b5, 0x03c4, 0x03a6, 0x0398, 0x03a9, 0x03b4, 0x221e, 0x03c6, 0x03b5, 0x2229, // 224
+    0x03b1, 0x00df, 0x0393, 0x03c0, 0x03a3, 0x03c3, 0x00b5, 0x03c4, 0x03a6, 0x0398, 0x03a9, 0x03b4, 0x221e, 0x03c6, 0x03b5, 0x2229, // 224
     0x2261, 0x00b1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00f7, 0x2248, 0x00b0, 0x2219, 0x00b7, 0x221a, 0x207f, 0x00b2, 0x25a0, 0x00a0, // 240
 };
-
-// The Linux/MacOS code that uses ANSI escape sequences and utf-8 mostly works for Windows,
-// but CP 437 characters 7 through 15 and 17 are translated badly by Windows Terminal.
-// It's a shame, but two implementations are necessary to get all of CP 437 on Windows.
-
-#ifdef _WIN32
-
-void UpdateDisplayRow( uint32_t y )
-{
-    assert( g_use80xRowsMode );
-    if ( y >= GetScreenRows() )
-        return;
-
-    uint8_t * pbuf = GetVideoMem( GetActiveDisplayPage() );
-    uint32_t yoffset = y * ScreenColumns * 2;
-    memcpy( g_bufferLastUpdate + yoffset, pbuf + yoffset, ScreenColumns * 2 );
-    WORD aAttribs[ ScreenColumns ];
-    WCHAR awcLine[ ScreenColumns ];
-
-    for ( size_t x = 0; x < ScreenColumns; x++ )
-    {
-        size_t offset = yoffset + x * 2;
-        awcLine[ x ] = CP437_to_Unicode[ pbuf[ offset ] ];
-        aAttribs[ x ] = pbuf[ 1 + offset ];
-    }
-
-    COORD pos = { 0, (SHORT) y };
-    SetConsoleCursorPosition( g_hConsoleOutput, pos );
-
-    BOOL ok = WriteConsoleW( g_hConsoleOutput, awcLine, ScreenColumns, 0, 0 );
-    if ( !ok )
-        tracer.Trace( "writeconsole failed row %u with error %d\n", y, GetLastError() );
-
-    DWORD dwWritten; // not optional
-    ok = WriteConsoleOutputAttribute( g_hConsoleOutput, aAttribs, ScreenColumns, pos, &dwWritten );
-    if ( !ok )
-        tracer.Trace( "writeconsoleoutputattribute failed row %u with error %d\n", y, GetLastError() );
-
-    UpdateScreenCursorPosition(); // restore original position of the cursor
-} //UpdateDisplayRow
-
-#else // everything but Windows
 
 int unicode_to_utf8( char * p, unsigned short u )
 {
@@ -2166,66 +2105,49 @@ void UpdateDisplayRow( uint32_t y )
     uint32_t yoffset = y * ScreenColumns * 2;
 
     memcpy( g_bufferLastUpdate + yoffset, pbuf + yoffset, ScreenColumns * 2 );
-    uint8_t attribs[ ScreenColumns ];
-    wchar_t awc[ ScreenColumns ];
-
+    // At most 11 bytes of SGR and 3 bytes of UTF-8 per cell.
+    char acLine[ ScreenColumns * 14 + 1 ];
+    int len = 0;
+    uint8_t previous = 0;
     for ( size_t x = 0; x < ScreenColumns; x++ )
     {
         size_t offset = yoffset + x * 2;
-        awc[ x ] = CP437_to_Unicode[ pbuf[ offset ] ];
-        attribs[ x ] = pbuf[ 1 + offset ];
-
-#if defined( __riscv ) || defined( _WIN32 ) || defined( __aarch64__ ) || defined( __amd64 )
-        // When NTVDM built for RISC-V runs in RVOS/ARMOS/X64OS emulation on Windows, CP 437
-        // characters 7 through 13 are interpreted by Windows Terminal as control
-        // characters, not actual chacters. This is after they are converted to
-        // UTF-8 and sent via write() to stdout. I can't find a way to configure
-        // Windows Terminal to not do this. As a workaround, map those characters
-        // to smiley faces, which is how I feel about this hack.
-        // This is also why WriteConsoleW is used instead of ansi escape sequences
-        // on Windows builds.
-
-        if ( g_InEmulator )
+        uint8_t attr = pbuf[ offset + 1 ];
+        if ( 0 == x || attr != previous )
         {
-            if ( pbuf[ offset ] >= 7 && pbuf[ offset ] <= 0x1f )
-                awc[ x ] = CP437_to_Unicode_Windows_Hack[ pbuf[ offset ] ];
-        }
-#endif
-    }
-
-    printf( "\x1b[%d;1H", y + 1 ); // move to the correct row and column
-
-    uint8_t fgRGB, bgRGB;
-    bool intense;
-    static char acLine[ ScreenColumns * 13 ]; // 3 for utf-8 + 10 per attribute escape sequence worst-case per character
-    int len = 0;
-
-    for ( size_t x = 0; x < ScreenColumns; x++ )
-    {
-        if ( ( 0 == x ) || ( attribs[ x ] != attribs[ x - 1 ] ) )
-        {
-            DecodeAttributes( attribs[ x ], fgRGB, bgRGB, intense );
-            len += snprintf( & acLine[ len ], 11, "\x1b[%d;%d;%dm", intense ? 1 : 0, FGColorMap[ fgRGB ], BGColorMap[ bgRGB ] );
+            uint8_t fg, bg;
+            bool intense;
+            DecodeAttributes( attr, fg, bg, intense );
+            // As in the Windows console, use attribute bit 7 for bright backgrounds.
+            int background = BGColorMap[ bg ] + ( ( attr & 0x80 ) ? 60 : 0 );
+            len += snprintf( acLine + len, sizeof( acLine ) - len, "\x1b[%d;%d;%dm",
+                             intense ? 1 : 0, FGColorMap[ fg ], background );
+            previous = attr;
         }
 
-        len += unicode_to_utf8( & ( acLine[ len ] ), awc[ x ] );
+        len += unicode_to_utf8( acLine + len, CP437_to_Unicode[ pbuf[ offset ] ] );
         assert( len < _countof( acLine ) );
     }
 
-    //tracer.Trace( "termwrite '%.*s'\n", len, acLine );
-    printf( "%.*s", len, acLine );  // write( 1, acLine, len ) is faster but can't intersperse write() and printf() without flushing.
-
-    UpdateScreenCursorPosition(); // this does a fflush( stdout ) to get everything to the screen
+    printf( "\x1b[%d;1H%.*s", y + 1, len, acLine );
 } //UpdateDisplayRow
-
-#endif
 
 bool UpdateDisplay()
 {
     assert( g_use80xRowsMode );
     uint8_t * pbuf = GetVideoMem( GetActiveDisplayPage() );
 
-    if ( DisplayUpdateRequired() )
+    bool redraw = DisplayUpdateRequired();
+    if ( !redraw && !g_displayPending )
+        return false;
+
+    g_displayPending = false;
+    bool hidden = ( cpu.mbyte( 0x40, 0x61 ) & 0x60 ) == 0x20;
+    // ANSI drawing uses the terminal cursor. Hide it for the entire frame,
+    // including any intermediate flushes of the stdout buffer.
+    if ( ( hidden || redraw ) && !g_hostCursorHidden )
+        printf( "\x1b[?25l" );
+    if ( redraw )
     {
         for ( uint32_t y = 0; y < GetScreenRows(); y++ )
         {
@@ -2238,11 +2160,16 @@ bool UpdateDisplay()
         if ( tracer.IsEnabled() )
             traceDisplayBufferAsHex();
 #endif
-
-        return true;
     }
 
-    return false;
+    uint8_t row, col;
+    GetCursorPosition( row, col, GetActiveDisplayPage() );
+    printf( "\x1b[%d;%dH", row + 1, col + 1 );
+    if ( !hidden && ( redraw || g_hostCursorHidden ) )
+        printf( "\x1b[?25h" );
+    fflush( stdout );
+    g_hostCursorHidden = hidden;
+    return redraw;
 } //UpdateDisplay
 
 bool throttled_UpdateDisplay( int64_t delay = 50 )
@@ -3442,6 +3369,10 @@ bool peek_keyboard( bool throttle = false, bool sleep_on_throttle = false, bool 
 
 void i8086_hard_exit( const char * pcerror )
 {
+#ifndef _WIN32
+    if ( g_hostCursorHidden )
+        g_consoleConfig.SetCursorInfo( 100 );
+#endif
     g_consoleConfig.RestoreConsole( false );
 
     tracer.Trace( "%s", pcerror );
@@ -4103,7 +4034,11 @@ void PerhapsFlipTo80xRows()
         if ( !g_forceConsole )
         {
             g_use80xRowsMode = true;
-            g_consoleConfig.EstablishConsoleOutput( ScreenColumns, GetScreenRows() );
+            g_consoleConfig.EstablishConsoleOutput( ScreenColumns, GetScreenRows(), true );
+#ifdef _WIN32
+            g_hostCursorHidden = false; // RestoreConsoleOutput restored the original cursor.
+#endif
+            ScheduleDisplayUpdate();
             ClearDisplay();
         }
     }
@@ -4209,7 +4144,9 @@ void handle_int_10( uint8_t c )
             uint8_t cur_bottom = cpu.cl() & 0x1f;
             uint8_t cur_visibility = ( cpu.ch() >> 5 ) & 3;
             tracer.Trace( "  set cursor size to top %u, bottom %u, visibility %u\n", cur_top, cur_bottom, cur_visibility );
-            g_consoleConfig.SetCursorInfo( ( 1 == cur_visibility ) ? 0 : 100 );
+            cpu.setmword( 0x40, 0x60, cpu.get_cx() );
+            if ( g_use80xRowsMode )
+                ScheduleDisplayUpdate();
             return;
         }
         case 2:
@@ -4245,8 +4182,7 @@ void handle_int_10( uint8_t c )
             GetCursorPosition( row, col, displayPage );
             cpu.set_dh( row );
             cpu.set_dl( col );
-            cpu.set_ch( 0 );
-            cpu.set_cl( 0 );
+            cpu.set_cx( cpu.mword( 0x40, 0x60 ) );
             tracer.Trace( "  get cursor position row %d col %d on page %u\n", cpu.dh(), cpu.dl(), displayPage );
             return;
         }
@@ -4262,7 +4198,10 @@ void handle_int_10( uint8_t c )
                 tracer.Trace( "  set video page to %d\n", page );
                 SetActiveDisplayPage( page );
                 if ( g_use80xRowsMode )
+                {
+                    ScheduleDisplayUpdate();
                     UpdateDisplay();
+                }
             }
 
             return;
@@ -4435,7 +4374,7 @@ void handle_int_10( uint8_t c )
                 }
 
                 if ( displayPage == GetActiveDisplayPage() )
-                    UpdateDisplayRow( row );
+                    ScheduleDisplayUpdate();
             }
             else
             {
@@ -4473,7 +4412,7 @@ void handle_int_10( uint8_t c )
                     pbuf[ offset ] = ch;
 
                 if ( displayPage == GetActiveDisplayPage() )
-                    UpdateDisplayRow( row );
+                    ScheduleDisplayUpdate();
             }
             else
             {
@@ -4537,7 +4476,7 @@ void handle_int_10( uint8_t c )
                 {
                     uint32_t offset = row * 2 * ScreenColumns + col * 2;
                     pbuf[ offset ] = ch;
-                    UpdateDisplayRow( row );
+                    ScheduleDisplayUpdate();
 
                     col++;
                     if ( col >= ScreenColumns )
@@ -9517,7 +9456,6 @@ int main( int argc, char * argv[] )
         memset( memory, 0, sizeof( memory ) );
 
 #ifdef _WIN32
-        g_hConsoleOutput = GetStdHandle( STD_OUTPUT_HANDLE );
         g_hConsoleInput = GetStdHandle( STD_INPUT_HANDLE );
         g_heventKeyStroke = CreateEvent( 0, FALSE, FALSE, 0 );
 #endif
@@ -9986,7 +9924,12 @@ int main( int argc, char * argv[] )
             // apps like mips.com write to video ram and never provide an opportunity to redraw the display
 
             if ( g_use80xRowsMode )
-                throttled_UpdateDisplay( 200 );
+            {
+                if ( !g_displayPending )
+                    throttled_UpdateDisplay( 200 );
+                else if ( steady_clock::now() >= g_displayDeadline )
+                    UpdateDisplay();
+            }
 
             // reading the real clock is a real syscall -- expensive under a CPU emulator like sparcos/m68 --
             // and the daily timer only needs ~55ms (18.2 Hz) granularity, so don't refresh it every single
@@ -10078,6 +10021,10 @@ int main( int argc, char * argv[] )
         if ( !g_UseOneThread )
             peekKbdThread->EndThread();
 
+#ifndef _WIN32
+        if ( g_hostCursorHidden )
+            g_consoleConfig.SetCursorInfo( 100 );
+#endif
         g_consoleConfig.RestoreConsole( clearDisplayOnExit );
 #ifdef _WIN32
         CloseHandle( g_heventKeyStroke );
