@@ -2,3 +2,6 @@
 *.obj
 *.res
 CGA.F08
+
+/pc
+/font.inc

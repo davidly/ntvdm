@@ -44,6 +44,13 @@ static void end_terminal_keyboard()
 
 static void start_terminal_keyboard()
 {
+    // The private SDL terminal always sends Kitty key events. Skip the
+    // timed probe because the window may still be starting up.
+    if ( getenv( "NTVDM_PC_PTY" ) )
+    {
+        g_kitty = true;
+        return;
+    }
     if ( g_InEmulator || !isatty( STDIN_FILENO ) )
         return;
 #ifdef NTVDM_LINUX_VC

@@ -1,10 +1,33 @@
 # IBM PC text display for ntvdm
 
-Run DOS text programs in a Windows window styled after an IBM PC with a CGA card and an RGBI color monitor. The default 80 × 25 screen uses 8 × 8 ROM glyphs, a 640 × 200 raster, and a 4:3 picture. The renderer simulates curved glass, scanlines, light bleed, and a blinking underline cursor.
+Run DOS text programs in a window styled after an IBM PC with a CGA card and an RGBI color monitor. The default 80 × 25 screen uses 8 × 8 ROM glyphs, a 640 × 200 raster, and a 4:3 picture. The renderer simulates curved glass, scanlines, light bleed, and a blinking underline cursor.
 
 ![Turbo Pascal 5.5 with its File menu open](turbo.jpg)
 
-## Build
+## Linux, WSLg and macOS
+
+The SDL2 frontend uses the same CRT renderer and character ROM as the Windows version. It connects to ntvdm over a private pseudoterminal and uses libvterm to read the screen. F11 toggles borderless fullscreen. Quit inside the guest to save work. Closing the window terminates the emulator.
+
+Install the build dependencies on Ubuntu with `sudo apt install build-essential pkg-config libsdl2-dev libvterm-dev curl libdigest-sha-perl`. On a Mac with the Xcode command line tools, use `brew install pkg-config sdl2 libvterm`. Linux was tested under WSLg. The macOS build is untested.
+
+From the repository root, build and check the version with
+
+```sh
+./pc/m.sh
+./pc/pc -v
+```
+
+The build checks the ROM digest and embeds the ROM. To build offline, place `CGA.F08` in this directory. Keep `ntvdm` beside the frontend or one directory above it. Run the frontend from the directory containing your DOS files. For example, with the repository under `~/github`, run
+
+```sh
+~/github/ntvdm/pc/pc -u -r:. TURBO.EXE HELLO.PAS
+```
+
+Use the matching ntvdm build from this checkout. It reports row changes through the private terminal and accepts Kitty keyboard events from SDL, including modifier presses and releases. The initial size is 80 × 25. Use `-C:43` or `-C:50` for taller modes. The `-u` in the example selects uppercase DOS filenames on disk.
+
+On Linux with X11 or WSLg, install `xdotool` and run `./pc/smoke.sh` from the repository root to test arguments, fullscreen, keyboard input, window closure and the guest exit code.
+
+## Windows build
 
 From the ntvdm repository root, with Visual Studio C++ tools and the Windows SDK installed, run
 
@@ -14,7 +37,7 @@ pc\m.bat
 
 The script builds ntvdm.exe if missing. It downloads [CGA.F08 from the VGA text mode font collection](https://github.com/viler-int10h/vga-text-mode-fonts/blob/master/FONTS/PC-IBM/CGA.F08) on the first build, checks its SHA-256 digest, and embeds it in pc.exe. For an offline build, place the same 2,048-byte file in this directory first.
 
-## Run
+## Run on Windows
 
 From the directory containing your DOS program, use the usual ntvdm arguments. For example,
 
@@ -30,7 +53,7 @@ The launcher finds ntvdm.exe alongside pc.exe or one directory above. It keeps t
 
 This frontend reads ntvdm's private Windows console and sends keyboard events back to it. It displays text cells only. It does not emulate CGA graphics modes or a programmable cursor shape.
 
-## Smoke test
+## Windows smoke test
 
 Close any existing IBM PC windows. From the repository root, run
 
