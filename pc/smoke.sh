@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run under X11 or WSLg with xdotool installed.
 set -eu
+if ! command -v xdotool >/dev/null && [[ -x "$HOME/.local/share/ntv-crt/usr/bin/xdotool" ]]; then
+    export PATH="$HOME/.local/share/ntv-crt/usr/bin:$PATH"
+fi
 app="$(cd "$(dirname "$0")" && pwd)/pc"
 tmp=$(mktemp -d)
 pid=
