@@ -4379,25 +4379,28 @@ void handle_int_10( uint8_t c )
             return;
         }
         case 9:
+        case 0xa:
         {
-            // output character in AL. Attribute in BL, page in BH. Count in CX. Do not move the cursor
-
+            // Write CX copies of AL from the cursor without moving it. Only
+            // AH=09h replaces each cell's attribute with BL.
             uint8_t displayPage = cpu.bh();
             GetCursorPosition( row, col, displayPage );
-            tracer.Trace( "  output character %#x, '%c', %#x times, attribute %#x, row %u, col %u, display page %u\n",
-                          cpu.al(), printable( cpu.al() ), cpu.get_cx(), cpu.bl(), row, col, displayPage );
-
-            char ch = cpu.al();
+            uint8_t ch = cpu.al();
+            uint16_t count = cpu.get_cx();
+            bool writeAttribute = ( 9 == c );
+            tracer.Trace( "  output character %#x, %#x times, attribute %#x (%s), row %u, col %u, display page %u\n",
+                          ch, count, cpu.bl(), writeAttribute ? "replace" : "preserve", row, col, displayPage );
 
             if ( g_use80xRowsMode )
             {
                 uint8_t * pbuf = GetVideoMem( displayPage );
-                uint32_t offset = row * 2 * ScreenColumns + col * 2;
-
-                for ( uint16_t t = 0; t < cpu.get_cx(); t++ )
+                uint32_t cell = row * ScreenColumns + col;
+                uint32_t end = ScreenColumns * GetScreenRows();
+                for ( uint16_t t = 0; t < count && cell < end; t++, cell++ )
                 {
-                    pbuf[ offset ] = ch;
-                    pbuf[ 1 + offset ] = cpu.bl();
+                    pbuf[ 2 * cell ] = ch;
+                    if ( writeAttribute )
+                        pbuf[ 2 * cell + 1 ] = cpu.bl();
                 }
 
                 if ( displayPage == GetActiveDisplayPage() )
@@ -4405,46 +4408,14 @@ void handle_int_10( uint8_t c )
             }
             else
             {
-                if ( 0x1b == ch ) // don't show escape characters; as left arrows aren't shown
+                if ( 0x1b == ch ) // don't send an escape sequence to the host terminal
                     ch = ' ';
 
-                if ( 0 != ch ) // IBM BASIC v1 likes to output character 0
+                if ( !writeAttribute || 0 != ch ) // IBM BASIC v1 likes to output character 0
                 {
                     send_character( ch );
                     fflush( stdout );
                 }
-            }
-
-            return;
-        }
-        case 0xa:
-        {
-            // output character only. Just like output character, but ignore attributes
-
-            uint8_t displayPage = cpu.bh();
-            GetCursorPosition( row, col, displayPage );
-            tracer.Trace( "  output character only %#x, %#x times, row %u, col %u, display page %u\n",
-                          cpu.al(), cpu.get_cx(), row, col, displayPage );
-
-            char ch = cpu.al();
-            if ( 0x1b == ch ) // escape should be a left arrow, but it just confuses the console
-                ch = ' ';
-
-            if ( g_use80xRowsMode )
-            {
-                uint8_t * pbuf = GetVideoMem( displayPage );
-                uint32_t offset = row * 2 * ScreenColumns + col * 2;
-
-                for ( uint16_t t = 0; t < cpu.get_cx(); t++ )
-                    pbuf[ offset ] = ch;
-
-                if ( displayPage == GetActiveDisplayPage() )
-                    ScheduleDisplayUpdate();
-            }
-            else
-            {
-                send_character( ch );
-                fflush( stdout );
             }
 
             return;

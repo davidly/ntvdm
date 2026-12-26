@@ -57,6 +57,30 @@ class CursorTests(unittest.TestCase):
         check = bytes.fromhex('81 fa 09 04') + fail + bytes.fromhex('81 f9 00 20') + fail
         self.run_guest(HIDE + move(4, 9) + move(7, 8, 1) + query + check + SHOW)
 
+    def test_repeated_video_writes(self):
+        # Seed the last cell of row 0 and the next two cells with distinct
+        # attributes. The third cell must survive a two-character write.
+        seed = bytes.fromhex('b8 00 b8 8e c0 bf 9e 00 fc '
+                             'b8 41 17 ab b8 42 2e ab b8 43 34 ab')
+        fail = bytes.fromhex('74 05 b8 01 4c cd 21')  # JE over exit(1)
+        for fn, attrs in [(9, (0x1f, 0x1f)), (10, (0x17, 0x2e))]:
+            with self.subTest(function=fn):
+                guest = seed + move(0, 79)
+                guest += bytes.fromhex('bb 1f 00 b9 02 00 b8 58') + bytes([fn, 0xcd, 0x10])
+                # Query cursor position and compare the video words via SCASW.
+                guest += bytes.fromhex('b4 03 cd 10 81 fa 4f 00') + fail
+                guest += bytes.fromhex('bf 9e 00')
+                for ch, attr in [('X', attrs[0]), ('X', attrs[1]), ('C', 0x34)]:
+                    guest += bytes([0xb8, ord(ch), attr, 0xaf]) + fail
+                self.run_guest(guest)
+
+    def test_erase_bottom_row(self):
+        # QBX uses AH=09h to erase its prompt before restoring the output screen.
+        seed = bytes.fromhex('b8 00 b8 8e c0 bf 00 0f fc b8 58 17 b9 50 00 f3 ab')
+        erase = bytes.fromhex('bb 07 00 b9 50 00 b8 20 09 cd 10')
+        check = bytes.fromhex('bf 00 0f b8 20 07 b9 50 00 f3 af 74 05 b8 01 4c cd 21')
+        self.run_guest(seed + move(24, 0) + erase + check)
+
     def test_status_line(self):
         edit = move(4, 9)
         status = move(2, 12) + write('A') + move(2, 13) + write('B')
