@@ -114,7 +114,7 @@ class CDisassemble8086
 
         const char * x87()
         {
-            static char acOut[ 80 ];
+            static char acOut[ 96 ];
             uint8_t esc = _b0 & 0x7;
             _bc = 2;
 
