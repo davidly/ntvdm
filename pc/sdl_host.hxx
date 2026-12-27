@@ -104,7 +104,11 @@ static int showWindow(Terminal& term,pid_t& child,bool report) {
     bool exited=false, paint=true;
     while (true) {
         SDL_Event e;
+#ifdef PC_SMOKE
+        while (smokePoll(window,&e)) {
+#else
         while (SDL_PollEvent(&e)) {
+#endif
             if (e.type==SDL_QUIT) return 1;
             if (e.type==SDL_WINDOWEVENT) paint=true;
             if ((e.type==SDL_KEYDOWN || e.type==SDL_KEYUP) && e.key.keysym.sym==SDLK_F11) {

@@ -3,6 +3,9 @@ static constexpr char title[]="IBM PC", emulator[]="ntvdm";
 static constexpr int initialRows=25;
 static constexpr bool dos=true;
 static void prepare();
+#ifdef PC_SMOKE
+#include "smoke.hxx"
+#endif
 #include "sdl_host.hxx"
 #include "../cp437.hxx"
 
