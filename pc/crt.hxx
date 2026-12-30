@@ -1,4 +1,4 @@
-// IBM CGA text display. The output is a top-down 32-bit BGR DIB.
+// IBM CGA text display. The output is a top-down 32-bit RGB888 buffer.
 #pragma once
 #include <algorithm>
 #include <array>

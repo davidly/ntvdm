@@ -8,3 +8,10 @@ $hash = [Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllB
 if ([BitConverter]::ToString($hash).Replace('-', '') -ne 'E1935CD2BFDF0188775E0BCFD9FDC263DCFB17C81FD465CE1C671269F3D6A2A3') {
     throw "Unexpected character ROM. Check $rom and retry."
 }
+$bytes = [IO.File]::ReadAllBytes($rom)
+$lines = @('static constexpr unsigned char font[] = {')
+for ($i=0; $i -lt $bytes.Length; $i+=16) {
+    $lines += ($bytes[$i..($i+15)] -join ',') + ','
+}
+$lines += '};'
+[IO.File]::WriteAllLines((Join-Path $PSScriptRoot 'font.inc'),$lines,[Text.Encoding]::ASCII)

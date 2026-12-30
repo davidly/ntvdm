@@ -2,6 +2,9 @@
 // https://sw.kovidgoyal.net/kitty/keyboard-protocol/ only on an interactive tty.
 #pragma once
 
+#include "keyboard_event.hxx"
+
+#ifndef NTVDM_PC
 #if defined( __linux__ ) && defined( __has_include )
 #if __has_include(<linux/tiocl.h>) && __has_include(<linux/kd.h>) && __has_include(<linux/keyboard.h>)
 #define NTVDM_LINUX_VC
@@ -118,11 +121,6 @@ static void poll_linux_console()
 }
 #endif
 
-struct TerminalKey
-{
-    unsigned key = 0, shifted = 0, base = 0, mods = 0, event = 1, text = 0;
-};
-
 // CSI key[:shifted[:base]] ; modifiers[:event] ; text[:...] final.
 // A sequence can span multiple input reads. Never block waiting for its tail.
 static bool decode_terminal_key( unsigned char c, TerminalKey & k )
@@ -207,6 +205,7 @@ static bool decode_terminal_key( unsigned char c, TerminalKey & k )
     if ( 'Z' == c ) { k.key = 9; k.mods |= 1; return true; }
     return false;
 }
+#endif
 
 static void terminal_key( TerminalKey k, CKbdBuffer & buffer )
 {
@@ -286,6 +285,10 @@ static void terminal_key( TerminalKey k, CKbdBuffer & buffer )
     if ( modifier || release )
         return;
 
+    // Shift reverses Num Lock on the PC keypad. Keep the real Shift
+    // state in the BIOS flags when translating a navigation key.
+    if ( 57417 <= k.key && k.key <= 57427 && ( k.mods & 128 ) )
+        shift = false;
     if ( translate_key( ascii, scan, shift, ctrl, alt ) )
     {
         if ( 3 == ascii && 0x2e == scan )

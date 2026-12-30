@@ -99,6 +99,9 @@
 #include <djl_kslog.hxx>
 #include <djl8086d.hxx>
 #include "i8086.hxx"
+#ifdef NTVDM_PC
+#include "pc/host.hxx"
+#endif
 
 using namespace std;
 using namespace std::chrono;
@@ -294,7 +297,9 @@ static uint16_t blankLine[ScreenColumns] = {0};      // an optimization for fill
 #ifdef _WIN32                                        // only locked by the Windows-only code paths below;
 static std::mutex g_mtxEverything;                   // some cross-compiled targets (e.g. m68k newlib) lack std::mutex entirely
 #endif
+#ifndef NTVDM_PC
 static ConsoleConfiguration g_consoleConfig;         // to get into and out of 80x25 mode
+#endif
 static bool g_haltExecution = false;                 // true when the app is shutting down
 static uint16_t g_diskTransferSegment = 0;           // segment of current disk transfer area
 static uint16_t g_diskTransferOffset = 0;            // offset of current disk transfer area
@@ -369,6 +374,7 @@ static bool KbdPeekIntervalElapsed( CDuration & duration )
 
 static bool ThrottledKbhit()
 {
+#ifndef NTVDM_PC
     if ( !g_virtualClockHz )
         return g_consoleConfig.throttled_kbhit();
 
@@ -379,6 +385,9 @@ static bool ThrottledKbhit()
 
     lastCheckNs = now;
     return g_consoleConfig.portable_kbhit();
+#else
+    return pc::ready() || g_keyStrokes.KeystrokeAvailable();
+#endif
 } //ThrottledKbhit
 
 static system_clock::time_point CurrentTimeOfDay()
@@ -633,11 +642,13 @@ const char * DOSToHostPath( const char * p )
     return host_path;
 } //DOSToHostPath
 
+#ifndef NTVDM_PC
 #ifdef _WIN32
 static HANDLE g_hConsoleInput = 0;                 // the Windows console input handle
 static HANDLE g_heventKeyStroke;
 // _read() on redirected stdin does not set the CRT FILE EOF indicator.
 static atomic<bool> g_redirectedInputEOF( false );
+#endif
 #endif
 
 uint8_t * GetDiskTransferAddress() { return cpu.flat_address8( g_diskTransferSegment, g_diskTransferOffset ); }
@@ -665,7 +676,9 @@ static void version()
 
 static void usage( char const * perr )
 {
+#ifndef NTVDM_PC
     g_consoleConfig.RestoreConsole( false );
+#endif
 
     if ( perr )
         printf( "error: %s\n", perr );
@@ -675,9 +688,14 @@ static void usage( char const * perr )
     printf( "\n" );
     printf( "  -87              enable the 8087 math coprocessor\n" );
     printf( "  -b               load/run program as the boot sector at 07c0:0000\n" );
+#ifdef NTVDM_PC
+    printf( "  -C:rows          set the initial text mode (25, 43 or 50 rows)\n" );
+    printf( "  F11 toggles fullscreen. F12 shows or hides the PC keyboard.\n" );
+#else
     printf( "  -c               tty mode. don't automatically make text area 80x25.\n" );
     printf( "  -C               make text area 80x25 (not tty mode). also -C:43 -C:50\n" );
     printf( "  -d               don't clear the display on exit\n" );
+#endif
     printf( "  -e:env,...       define environment variables.\n" );
     printf( "  -f               fill memory blocks with patterns to find app bugs\n" );
     printf( "  -h               load high above 64k and below 0xa0000.\n" );
@@ -869,7 +887,13 @@ void SetVideoDisplayCombination( uint8_t comb )
 
 uint8_t GetScreenRows()
 {
-    return 1 + cpu.mbyte( 0x40, 0x84 );
+    uint8_t lastRow = cpu.mbyte( 0x40, 0x84 );
+#ifdef NTVDM_PC
+    // Guest code can change the BIOS row count while switching modes.
+    if ( lastRow >= 50 )
+        return 25;
+#endif
+    return 1 + lastRow;
 } //GetScreenRows
 
 uint8_t GetScreenRowsM1()
@@ -914,7 +938,9 @@ void SleepAndScheduleInterruptCheck()
     if ( kbd_buf.IsEmpty() && !DisplayUpdateRequired() && !g_KbdPeekAvailable )
     {
         tracer.Trace( "  sleeping in SleepAndScheduleInterruptCheck. g_KbdPeekAvailable %d\n", (bool) g_KbdPeekAvailable );
-#ifdef _WIN32
+#if defined( NTVDM_PC )
+        sleep_ms( 1 );
+#elif defined( _WIN32 )
         DWORD dw = WaitForSingleObject( g_heventKeyStroke, 1 );
         tracer.Trace( "  sleep woke up due to %s\n", ( 0 == dw ) ? "keystroke event signaled" : "timeout" );
 #else
@@ -1710,7 +1736,7 @@ bool FreeMemory( uint16_t segment )
 // BIOS 0040:0017. Only the emulator thread changes this, never the input watcher.
 static uint8_t g_keyboardFlags = 0;
 
-#ifdef _WIN32
+#if defined( _WIN32 ) && !defined( NTVDM_PC )
 static bool g_insertDown = false;
 
 static void initialize_keyboard_flags()
@@ -2137,6 +2163,7 @@ bool UpdateDisplay()
     uint8_t * pbuf = GetVideoMem( GetActiveDisplayPage() );
 
     bool redraw = DisplayUpdateRequired();
+#ifndef NTVDM_PC
     if ( !redraw && !g_displayPending )
         return false;
 
@@ -2168,6 +2195,15 @@ bool UpdateDisplay()
         printf( "\x1b[?25h" );
     fflush( stdout );
     g_hostCursorHidden = hidden;
+#else
+    if ( redraw )
+        memcpy( g_bufferLastUpdate, pbuf, ScreenColumns * GetScreenRows() * 2 );
+    g_displayPending = false;
+    uint8_t row, col;
+    GetCursorPosition( row, col, GetActiveDisplayPage() );
+    bool hidden = ( cpu.mbyte( 0x40, 0x61 ) & 0x60 ) == 0x20;
+    pc::display( pbuf, GetScreenRows(), hidden ? -1 : row * ScreenColumns + col );
+#endif
     return redraw;
 } //UpdateDisplay
 
@@ -2468,7 +2504,7 @@ static CRawScancodeQueue g_rawScancodes;
 
 static bool g_port60EverRead = false;
 
-#ifdef _WIN32
+#if defined( _WIN32 ) && !defined( NTVDM_PC )
 // The Windows console can coalesce a modifier keydown (Alt/Ctrl/Shift) into another key's own event,
 // reporting it only via that record's dwControlKeyState instead of ever delivering a standalone
 // KEY_EVENT_RECORD for the modifier itself (observed for Alt+F: only one INPUT_RECORD ever arrives,
@@ -2676,7 +2712,34 @@ static bool translate_key( uint8_t & asciiChar, uint8_t & scancode, bool fshift,
     return true;
 } //translate_key
 
-#ifdef _WIN32
+#ifdef NTVDM_PC
+#include "terminal_keyboard.hxx"
+
+void InjectKeystrokes()
+{
+    CKbdBuffer buffer;
+    while ( g_keyStrokes.KeystrokeAvailable() && !buffer.IsFull() )
+    {
+        uint16_t stroke = g_keyStrokes.ConsumeNext();
+        buffer.Add( stroke & 0xff, stroke >> 8 );
+    }
+}
+
+void consume_keyboard()
+{
+    InjectKeystrokes();
+    CKbdBuffer buffer;
+    TerminalKey key;
+    while ( !buffer.IsFull() && pc::next( key ) )
+        terminal_key( key, buffer );
+    cpu.setmbyte( 0x40, 0x17, g_keyboardFlags );
+}
+
+bool peek_keyboard( bool = false, bool = false, bool = false )
+{
+    return ThrottledKbhit() && !CKbdBuffer().IsFull();
+}
+#elif defined( _WIN32 )
 bool process_key_event( INPUT_RECORD & rec, uint8_t & asciiChar, uint8_t & scancode )
 {
     if ( KEY_EVENT != rec.EventType || !rec.Event.KeyEvent.bKeyDown )
@@ -3384,11 +3447,13 @@ bool peek_keyboard( bool throttle = false, bool sleep_on_throttle = false, bool 
 
 void i8086_hard_exit( const char * pcerror )
 {
+#ifndef NTVDM_PC
 #ifndef _WIN32
     if ( g_hostCursorHidden )
         g_consoleConfig.SetCursorInfo( 100 );
 #endif
     g_consoleConfig.RestoreConsole( false );
+#endif
 
     tracer.Trace( "%s", pcerror );
     printf( "%s", pcerror );
@@ -3442,7 +3507,7 @@ uint8_t i8086_invoke_in_byte( uint16_t port )
     else if ( 0x60 == port ) // keyboard data
     {
         tracer.Trace( "  invoke_in_byte port 60 keyboard data\n" );
-#ifndef _WIN32
+#if !defined( _WIN32 ) && !defined( NTVDM_PC )
         if ( !g_kitty )
         {
             uint8_t asciiChar, scancode;
@@ -4044,19 +4109,11 @@ void PerhapsFlipTo80xRows()
         if ( !g_forceConsole )
         {
             g_use80xRowsMode = true;
-#if defined(__linux__) || defined(__APPLE__)
-            // Keep the PC frontend's private pty in sync with DOS video mode changes.
-            if ( getenv( "NTVDM_PC_PTY" ) )
-            {
-                struct winsize size = {};
-                size.ws_col = ScreenColumns;
-                size.ws_row = GetScreenRows();
-                ioctl( STDOUT_FILENO, TIOCSWINSZ, &size );
-            }
-#endif
+#ifndef NTVDM_PC
             g_consoleConfig.EstablishConsoleOutput( ScreenColumns, GetScreenRows(), true );
 #ifdef _WIN32
             g_hostCursorHidden = false; // RestoreConsoleOutput restored the original cursor.
+#endif
 #endif
             ScheduleDisplayUpdate();
             ClearDisplay();
@@ -4145,7 +4202,9 @@ void handle_int_10( uint8_t c )
             if ( 25 != oldScreenRows && !ignorableFirstCall )
             {
                 SetScreenRows( 25 );
+#ifndef NTVDM_PC
                 g_consoleConfig.RestoreConsoleOutput( false );
+#endif
                 s_firstTimeFlip = true;
                 PerhapsFlipTo80xRows();
                 ClearLastUpdateBuffer();
@@ -4518,7 +4577,9 @@ void handle_int_10( uint8_t c )
                 {
                     // Works 3 sets the BIOS row count for 350 scan lines before loading the font.
                     SetScreenRows( GetScreenRows() == 43 ? 43 : 50 );
+#ifndef NTVDM_PC
                     g_consoleConfig.RestoreConsoleOutput( false );
+#endif
                     s_firstTimeFlip = true;
                     PerhapsFlipTo80xRows();
                     ClearLastUpdateBuffer();
@@ -4527,7 +4588,9 @@ void handle_int_10( uint8_t c )
                 case 0x14: // ROM 8x16 double dot. switch to 80x25 mode
                 {
                     SetScreenRows( 25 );
+#ifndef NTVDM_PC
                     g_consoleConfig.RestoreConsoleOutput( false );
+#endif
                     s_firstTimeFlip = true;
                     PerhapsFlipTo80xRows();
                     ClearLastUpdateBuffer();
@@ -5038,6 +5101,7 @@ bool FindCommandInPath( char * pc )
     return false;
 } //FindCommandInPath
 
+#ifndef NTVDM_PC
 void wait_for_kbd_to_al()
 {
     bool first = true;
@@ -5064,6 +5128,7 @@ void wait_for_kbd_to_al()
 
     tracer.Trace( "  character input returning al %02x. scan_code %02x\n", cpu.al(), scan_code );
 } //wait_for_kbd_to_al
+#endif
 
 void output_character( char ch )
 {
@@ -9011,6 +9076,7 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
     return psp;
 } //LoadBinary
 
+#ifndef NTVDM_PC
 #ifdef _WIN32
     DWORD WINAPI PeekKeyboardThreadProc( LPVOID param )
     {
@@ -9141,6 +9207,7 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
         tracer.Trace( "peekkeyboardthreadproc: falling out of threadproc\n" );
         return 0;
     } //PeekKeyboardThreadProc
+#endif
 #endif
 
 bool linux_same( char a, char b )
@@ -9412,10 +9479,14 @@ int main( int argc, char * argv[] )
         char * posval = getenv( "OS" );
         g_InEmulator = ( ( 0 != posval ) && ( !strcmp( posval, "RVOS" ) || !strcmp( posval, "ARMOS" ) || !strcmp( posval, "X64OS" ) || !strcmp( posval, "X32OS" ) ||
                                                !strcmp( posval, "SPARCOS" ) || !strcmp( posval, "M68" ) ) );
+#ifndef NTVDM_PC
         g_UseOneThread = g_InEmulator;
 
         g_consoleConfig.EstablishConsoleInput( (void *) ControlHandlerProc );
         g_consoleConfig.MakeKeyboardInputRaw();
+#else
+        g_UseOneThread = true;
+#endif
 
 #ifdef _WIN32
         g_msAtStart = GetTickCount64(); // struct timeval not availabe on Win32
@@ -9447,7 +9518,7 @@ int main( int argc, char * argv[] )
 
         memset( memory, 0, sizeof( memory ) );
 
-#ifdef _WIN32
+#if defined( _WIN32 ) && !defined( NTVDM_PC )
         g_hConsoleInput = GetStdHandle( STD_INPUT_HANDLE );
         g_heventKeyStroke = CreateEvent( 0, FALSE, FALSE, 0 );
 #endif
@@ -9869,16 +9940,24 @@ int main( int argc, char * argv[] )
                 force80xRows = true;
         }
 
+#ifdef NTVDM_PC
+        if ( !pc::open() )
+            return 1;
+        g_forceConsole = false; // the GUI always uses video memory
+        force80xRows = true;
+#endif
         if ( force80xRows )
         {
             SetScreenRows( rowCount );
             PerhapsFlipTo80xRows();
         }
 
+#ifndef NTVDM_PC
 #ifdef _WIN32
         initialize_keyboard_flags();
 #else
         start_terminal_keyboard();
+#endif
 #endif
         cpu.setmbyte( 0x40, 0x17, g_keyboardFlags );
         g_haltExecution = false;
@@ -9886,6 +9965,7 @@ int main( int argc, char * argv[] )
         cpu.enable_interrupt_syscall( true ); // call back to ntvdm on i8086_interrupt_syscall
         le32_t * pDailyTimer = (le32_t *) ( pbiosdata + 0x6c );
 
+#ifndef NTVDM_PC
         // Peek for keystrokes in a separate thread. Without this, some DOS apps would require polling in the loop below,
         // but keyboard peeks are very slow -- it makes cross-process calls. With the thread, the loop below is faster.
         // Note that kbhit() makes the same call internally to the same cross-process API. It's no faster.
@@ -9893,6 +9973,7 @@ int main( int argc, char * argv[] )
         unique_ptr<CSimpleThread> peekKbdThread( g_UseOneThread ? 0 : new CSimpleThread( PeekKeyboardThreadProc ) );
 
         ConsoleConfiguration::ConvertRedirectedLFToCR( true );
+#endif
         if ( useVirtualClock )
         {
             g_virtualClockHz = clockrate ? clockrate : 4770000; // emulated time at -s, or a 4.77 MHz 8086
@@ -9921,6 +10002,7 @@ int main( int argc, char * argv[] )
 
             // apps like mips.com write to video ram and never provide an opportunity to redraw the display
 
+#ifndef NTVDM_PC
             if ( g_use80xRowsMode )
             {
                 if ( !g_displayPending )
@@ -9928,6 +10010,16 @@ int main( int argc, char * argv[] )
                 else if ( steady_clock::now() >= g_displayDeadline )
                     UpdateDisplay();
             }
+#else
+            // Pump even for programs that never call DOS or enable interrupts.
+            if ( !pc::poll() )
+            {
+                g_appTerminationReturnCode = 1;
+                break;
+            }
+            if ( pc::frameDue() )
+                UpdateDisplay();
+#endif
 
             // reading the real clock is a real syscall -- expensive under a CPU emulator like sparcos/m68 --
             // and the daily timer only needs ~55ms (18.2 Hz) granularity, so don't refresh it every single
@@ -9976,7 +10068,7 @@ int main( int argc, char * argv[] )
                 {
                     // A guest may handle IRQ1 itself and read port 60h on its first
                     // interrupt. Queue the raw transitions before transferring control.
-#ifndef _WIN32
+#if !defined( _WIN32 ) && !defined( NTVDM_PC )
                     if ( g_kitty )
 #endif
                         consume_keyboard();
@@ -10012,6 +10104,7 @@ int main( int argc, char * argv[] )
 
         high_resolution_clock::time_point tDone = high_resolution_clock::now();
 
+#ifndef NTVDM_PC
         if ( !g_UseOneThread )
             peekKbdThread->EndThread();
 
@@ -10023,6 +10116,12 @@ int main( int argc, char * argv[] )
         g_consoleConfig.RestoreConsole( clearDisplayOnExit );
 #ifdef _WIN32
         CloseHandle( g_heventKeyStroke );
+#endif
+#else
+        pc::close();
+        if ( showPerformance || g_appTerminationReturnCode ||
+             tDone - g_tAppStart < milliseconds( 500 ) )
+            printVideoMemory = true;
 #endif
 
         if ( printVideoMemory )

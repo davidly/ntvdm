@@ -11,6 +11,9 @@ makes this one different is that it provides a way to run a DOS application
 directly from the command line or shell/batch script in the current console
 window. This makes DOS compilers act like native apps on modern platforms.
 
+For a windowed display, the [IBM PC app](pc/README.md) runs the same emulator
+with an SDL2 color monitor and a clickable 83-key keyboard.
+
 The emulator will work with applications that hook interrupts via the DOS
 mechanism or by directly writing to memory. This includes support for int9
 and int0x1c in applications like Microsoft QuickBasic and the Brief Editor.  
