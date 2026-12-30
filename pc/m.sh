@@ -27,11 +27,11 @@ echo "$hash  $rom" | shasum -a 256 -c -
 } >font.inc
 
 out=pc
-flags=()
+flags=(-DNTVDM_PC)
 if [[ ${1:-} == --smoke ]]; then
     out=$2/pc
-    flags=(-DPC_SMOKE)
+    flags+=(-DPC_SMOKE)
 fi
-${CXX:-c++} -O2 -std=c++17 -DNDEBUG -DNTVDM_PC -fsigned-char -pthread -I.. "${flags[@]}" \
+${CXX:-c++} -O2 -std=c++17 -DNDEBUG -fsigned-char -pthread -I.. "${flags[@]}" \
     ${CXXFLAGS:-} $(pkg-config --cflags sdl2) pc.cxx ../ntvdm.cxx ../i8086.cxx \
     -o "$out" ${LDFLAGS:-} $(pkg-config --libs sdl2)
