@@ -37,6 +37,7 @@ class InstructionTests(unittest.TestCase):
             'ba 40 00 c1 ea 03 83 fa 08 74',  # SHR DX,3 as used by VGA.DRV
             'c6 06 00 04 80 c0 06 00 04 01 80 3e 00 04 01 74',  # ROL byte [400],1
             'b8 ff 7f 05 01 00 c1 c0 20 70',  # count 32 leaves overflow unchanged
+            'b1 20 d3 c0 70',  # masked zero via CL must also preserve overflow
             'b1 21 d3 e8 3d 00 40 74',  # CL also masked to five bits
         ], trace=True)
         self.assertRegex(log, r'shr +dx, 3')

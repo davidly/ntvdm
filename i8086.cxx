@@ -59,6 +59,9 @@ const uint32_t stateEndEmulation = 2;
 const uint32_t stateExitEmulateEarly = 4;
 const uint32_t stateTrapSet = 8;
 const uint32_t stateFpuInterrupt = 16;
+const uint32_t state80186 = 32;
+
+void i8086::enable_80186() { g_State.fetch_or( state80186, memory_order_relaxed ); }
 
 void i8086::trace_instructions( bool t ) { if ( t ) g_State.fetch_or( stateTraceInstructions, memory_order_relaxed ); else g_State.fetch_and( ~stateTraceInstructions, memory_order_relaxed ); }
 void i8086::end_emulation() { g_State.fetch_or( stateEndEmulation, memory_order_relaxed ); }
@@ -94,7 +97,7 @@ void i8086::reset_disassembler()
 void i8086::trace_state()
 {
     const uint8_t * pcode = flat_address8( cs, ip );
-    const char * pdisassemble = g_Disassembler.Disassemble( pcode, f80186 );
+    const char * pdisassemble = g_Disassembler.Disassemble( pcode, 0 != ( g_State.load( memory_order_relaxed ) & state80186 ) );
     tracer.TraceQuiet( "ip %4x, opc %02x %02x %02x %02x %02x, ax %04x, bx %04x, cx %04x, dx %04x, di %04x, "
                        "si %04x, ds %04x, es %04x, cs %04x, ss %04x, bp %04x, sp %04x, %s, %s ; %u\n",
                        ip, pcode[0], pcode[1], pcode[2], pcode[3], pcode[4],
@@ -727,7 +730,6 @@ void i8086::op_rotate8( uint8_t * pval, uint8_t operation, uint8_t amount )
 
 void i8086::op_rotate16( uint16_t * pval, uint8_t operation, uint8_t amount )
 {
-    if ( f80186 && !amount ) return;
     switch( operation )
     {
         case 0: op_rol16( pval, amount ); break;
@@ -1353,8 +1355,11 @@ void i8086::op_186( uint16_t start )
             _bc++;
             void * dst = isword() ? (void *) get_rm_ptr16() : (void *) get_rm_ptr8();
             uint8_t count = _pcode[ _bc++ ] & 31;
-            if ( isword() ) op_rotate16( (uint16_t *) dst, get_reg(), count );
-            else op_rotate8( (uint8_t *) dst, get_reg(), count );
+            if ( count )
+            {
+                if ( isword() ) op_rotate16( (uint16_t *) dst, get_reg(), count );
+                else op_rotate8( (uint8_t *) dst, get_reg(), count );
+            }
             RemoveOpcodeCycles();
             AddCycles( 5 + count );
             AddMemCycles( 12 );
@@ -1388,6 +1393,16 @@ void i8086::op_186( uint16_t start )
 
 uint64_t i8086::emulate( uint64_t maxcycles )
 {
+    // CPU mode is fixed during a slice. Specialize the loop so the 8086 pays no per-opcode mode check.
+    if ( g_State.load( memory_order_relaxed ) & state80186 )
+        return emulate_mode<true>( maxcycles );
+    return emulate_mode<false>( maxcycles );
+}
+
+template<bool mode186>
+uint64_t i8086::emulate_mode( uint64_t maxcycles )
+{
+    const uint32_t eventMask = mode186 ? ~state80186 : ~0u;
     cycles = 0;
 
     // Carry the next fetch address in a register across iterations. Prefixes and
@@ -1400,7 +1415,7 @@ uint64_t i8086::emulate( uint64_t maxcycles )
         prefix_repeat_opcode = 0xff;
 
 _prefix_set:
-        if ( 0 != g_State.load( memory_order_relaxed ) )   // 1.6% of runtime
+        if ( g_State.load( memory_order_relaxed ) & eventMask )
         {
             if ( handle_state() )
                 break;
@@ -1429,7 +1444,7 @@ _prefix_set:
         // Update: newer versions of the compiler no longer use lea, but the tables are still
         // in TEXT even with the /jumptablerdata flag set. It's a frustration, Microsoft.
 
-        if ( f80186 && ( ( _b0 & 0xf0 ) == 0x60 || _b0 == 0xc0 || _b0 == 0xc1 || _b0 == 0xc8 || _b0 == 0xc9 ) )
+        if ( mode186 && ( ( _b0 & 0xf0 ) == 0x60 || _b0 == 0xc0 || _b0 == 0xc1 || _b0 == 0xc8 || _b0 == 0xc9 ) )
         {
             op_186( start );
             continue;
@@ -2061,7 +2076,7 @@ _prefix_set:
                 _bc++;
                 AddMemCycles( 12 );
                 uint8_t *pval = get_rm_ptr8();
-                uint8_t amount = f80186 ? cl() & 31 : cl();
+                uint8_t amount = mode186 ? cl() & 31 : cl();
                 AddCycles( 4 * amount );
                 op_rotate8( pval, get_reg(), amount );
                 break;
@@ -2071,9 +2086,9 @@ _prefix_set:
                 _bc++;
                 AddMemCycles( 12 );
                 uint16_t *pval = get_rm_ptr16();
-                uint8_t amount = f80186 ? cl() & 31 : cl();
+                uint8_t amount = mode186 ? cl() & 31 : cl();
                 AddCycles( 4 * amount );
-                op_rotate16( pval, get_reg(), amount );
+                if ( !mode186 || amount ) op_rotate16( pval, get_reg(), amount );
                 break;
             }
             case 0xd4: // aam
