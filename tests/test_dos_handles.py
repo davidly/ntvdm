@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,6 +98,46 @@ class DosHandleTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn('hard termination', (r.stdout + r.stderr).lower())
         return r
+
+    def test_installer_timestamp(self):
+        # CompuShow checks installed file dates with FindFirst. Also exercise
+        # DOS two-second units with 12:34:56 on June 2, 1995.
+        g = Guest()
+        g.open(mode=2)
+        g.emit('89 c3 b9 01 00')
+        g.addr('ba', 'buf')
+        g.emit('b4 40 cd 21')  # buffered output must not undo the timestamp
+        g.check()
+        g.emit('b9 5c 64 ba c2 1e b8 01 57 cd 21')
+        g.check()
+        g.emit('31 c9 31 d2 b8 00 57 cd 21')
+        g.check()
+        g.emit('81 f9 5c 64')
+        g.check('75')
+        g.emit('81 fa c2 1e')
+        g.check('75')
+        g.emit('b4 3e cd 21')
+        g.check()
+        g.addr('ba', 'file')
+        g.emit('31 c9 b4 4e cd 21')
+        g.check()
+        # The default DTA starts at PSP:80h. Time and date are at +16h/+18h.
+        g.emit('81 3e 96 00 5c 64')
+        g.check('75')
+        g.emit('81 3e 98 00 c2 1e')
+        g.check('75')
+        g.ok()
+        self.run_guest(g)
+        stamp = (self.folder / 'DATA.TXT').stat().st_mtime
+        self.assertEqual(time.localtime(stamp)[:6], (1995, 6, 2, 12, 34, 56))
+
+    def test_invalid_timestamp(self):
+        g = Guest()
+        g.open(mode=2)
+        g.emit('89 c3 31 c9 31 d2 b8 01 57 cd 21')  # no month or day
+        g.check('73')
+        g.ok()
+        self.run_guest(g)
 
     def test_console_timestamp(self):
         g = Guest()

@@ -1426,21 +1426,6 @@ size_t FindFileEntryIndexByProcessFCB( uint16_t seg )
     return (size_t) -1;
 } //FindFileEntryIndexByProcessFCB
 
-const char * FindFileEntryPath( uint16_t handle )
-{
-    for ( size_t i = 0; i < g_fileEntries.size(); i++ )
-    {
-        if ( handle == g_fileEntries[ i ].handle )
-        {
-            tracer.Trace( "  found file entry '%s': %d\n", g_fileEntries[ i ].path, i );
-            return g_fileEntries[ i ].path;
-        }
-    }
-
-    tracer.Trace( "  ERROR: could not find file entry for handle %04x\n", handle );
-    return 0;
-} //FindFileEntryPath
-
 size_t FindFileEntryFromPath( const char * pfile )
 {
     for ( size_t i = 0; i < g_fileEntries.size(); i++ )
@@ -3662,14 +3647,13 @@ bool starts_with( const char * str, const char * start )
 #ifdef _WIN32
     void FileTimeToDos( FILETIME & ftSystem, uint16_t & dos_time, uint16_t & dos_date )
     {
-        FILETIME ft;
-        FileTimeToLocalFileTime( &ftSystem, &ft );
-        SYSTEMTIME st = {0};
-        FileTimeToSystemTime( &ft, &st );
+        SYSTEMTIME utc = {}, st = {};
+        FileTimeToSystemTime( &ftSystem, &utc );
+        SystemTimeToTzSpecificLocalTime( 0, &utc, &st );
 
         // low 5 bits seconds, next 6 bits minutes, high 5 bits hours
 
-        dos_time = st.wSecond;
+        dos_time = st.wSecond / 2;
         dos_time |= ( st.wMinute << 5 );
         dos_time |= ( st.wHour << 11 );
 
@@ -3897,7 +3881,7 @@ bool starts_with( const char * str, const char * start )
 
         uint16_t _hour = lt.tm_hour;
         uint16_t _min = lt.tm_min;
-        uint16_t _sec = lt.tm_sec; // 2-second granularity not enforced
+        uint16_t _sec = lt.tm_sec / 2; // DOS stores two-second intervals
         dos_time = _sec | ( _min << 5 ) | ( _hour << 11 );
 
         tracer.Trace( "  tmTimeToDos: lt_tm_mday %u, lt.tm_mon %u, lt.tm_year %u\n", lt.tm_mday, lt.tm_mon, lt.tm_year );
@@ -4166,6 +4150,60 @@ bool GetFileDOSTimeDate( const char * path, uint16_t & dos_time, uint16_t & dos_
 
     return false;
 } //GetFileDOSTimeDate
+
+// INT 21h/57h operates on the open file, even after a directory change.
+// Flush buffered output before setting the time so fclose cannot overwrite it.
+static bool GetHandleTime( FILE * fp, uint16_t & dos_time, uint16_t & dos_date )
+{
+#ifdef _WIN32
+    FILETIME ft;
+    if ( !GetFileTime( (HANDLE) _get_osfhandle( _fileno( fp ) ), 0, 0, &ft ) )
+        return false;
+    FileTimeToDos( ft, dos_time, dos_date );
+#else
+    struct stat info;
+    if ( fstat( fileno( fp ), &info ) ) return false;
+    tmTimeToDos( info.st_mtime, dos_time, dos_date );
+#endif
+    return true;
+}
+
+static bool SetHandleTime( FILE * fp, uint16_t dos_time, uint16_t dos_date )
+{
+    if ( fflush( fp ) ) return false;
+    int year = 1980 + ( dos_date >> 9 ), month = ( dos_date >> 5 ) & 15, day = dos_date & 31;
+    int hour = dos_time >> 11, minute = ( dos_time >> 5 ) & 63, second = ( dos_time & 31 ) * 2;
+#ifdef _WIN32
+    SYSTEMTIME local = {}, utc = {};
+    local.wYear = year;
+    local.wMonth = month;
+    local.wDay = day;
+    local.wHour = hour;
+    local.wMinute = minute;
+    local.wSecond = second;
+    FILETIME ft;
+    return TzSpecificLocalTimeToSystemTime( 0, &local, &utc ) && SystemTimeToFileTime( &utc, &ft ) &&
+           SetFileTime( (HANDLE) _get_osfhandle( _fileno( fp ) ), 0, 0, &ft );
+#elif defined( UTIME_OMIT )
+    struct tm local = {};
+    local.tm_year = year - 1900;
+    local.tm_mon = month - 1;
+    local.tm_mday = day;
+    local.tm_hour = hour;
+    local.tm_min = minute;
+    local.tm_sec = second;
+    local.tm_isdst = -1;
+    time_t stamp = mktime( &local );
+    // Reject invalid dates that mktime would silently normalize.
+    if ( stamp == (time_t) -1 || local.tm_year != year - 1900 || local.tm_mon != month - 1 ||
+         local.tm_mday != day || local.tm_hour != hour || local.tm_min != minute || local.tm_sec != second )
+        return false;
+    struct timespec times[2] = { { 0, UTIME_OMIT }, { stamp, 0 } };
+    return 0 == futimens( fileno( fp ), times );
+#else
+    return false;
+#endif
+}
 
 static bool s_firstTimeFlip = true;
 
@@ -8415,17 +8453,14 @@ void handle_int_21( uint8_t c )
 
             cpu.set_carry( true );
             uint16_t handle = ResolveIOHandle( cpu.get_bx() );
-            const char * path = FindFileEntryPath( handle );
-            if ( path )
+            size_t index = FindFileEntryIndex( handle );
+            if ( (size_t) -1 != index && g_fileEntries[index].fp )
             {
-                // file entries hold the host path the file was opened with. Don't translate it
-                // again: with -r on Windows that prepends the root a second time (C:\root\C:\root\...)
-                // and the lookup fails. Stony Brook Pascal's ppc.exe hits this for SYSTEM.INT.
-                const char * hostPath = path;
+                FILE * fp = g_fileEntries[index].fp;
                 if ( 0 == cpu.al() )
                 {
                     uint16_t dos_time, dos_date;
-                    if ( GetFileDOSTimeDate( hostPath, dos_time, dos_date ) )
+                    if ( GetHandleTime( fp, dos_time, dos_date ) )
                     {
                         cpu.set_ax( 0 );
                         cpu.set_carry( false );
@@ -8437,9 +8472,10 @@ void handle_int_21( uint8_t c )
                 }
                 else if ( 1 == cpu.al() )
                 {
-                    // set is not implemented; pretend it worked just fine. Works 2.0 install needs this
-
-                    cpu.set_carry( false );
+                    if ( ( g_fileEntries[index].mode & 3 ) && SetHandleTime( fp, cpu.get_cx(), cpu.get_dx() ) )
+                        cpu.set_carry( false );
+                    else
+                        cpu.set_ax( 5 ); // access denied
                 }
                 else
                 {
