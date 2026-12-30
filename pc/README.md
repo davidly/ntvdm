@@ -1,4 +1,4 @@
-# IBM PC text display for ntvdm
+# IBM PC display for ntvdm
 
 The PC app embeds ntvdm and displays DOS video memory in an SDL2 window. Windows, Linux and macOS share the same GUI code. You can still build and use the command-line emulator independently.
 
@@ -11,7 +11,33 @@ The PC app embeds ntvdm and displays DOS video memory in an SDL2 window. Windows
 * The [83-key IBM PC layout](https://www.minuszerodegrees.net/5150/keyboard/5150_keyboard_support.htm) has function keys on the left. The keypad controls the cursor until you click Num Lock. Caps Lock, Num Lock and Scroll Lock stay highlighted while active.
 * Exit through the DOS program to save work. Closing the window stops the emulator.
 
-The default 80 × 25 display uses the CGA 8 × 8 character ROM and a 4:3 picture with scanlines and a blinking cursor. Use `-C:43` or `-C:50` to start with more rows. The GUI always uses text video memory, so the console options `-c` and `-d` have no effect. DOS graphics and guest mouse input are unsupported.
+The default 80 × 25 display uses the CGA 8 × 8 character ROM and a 4:3 picture with scanlines and a blinking cursor. Use `-C:43` or `-C:50` to start with more rows. The console options `-c` and `-d` have no effect in the GUI.
+
+## CGA graphics
+
+![The GW-BASIC sunset demo in the SDL2 PC window](cga.jpg)
+
+Run the included [GW-BASIC demo](../gwbasic/CGA.BAS) from the repository root. Press a key to advance from the four-color sunset to the high-resolution wireframe, then to 40-column text and back to DOS.
+
+On Linux or macOS, run
+
+```sh
+cd gwbasic
+../pc/pc -u -r:. -cga GWBASIC.EXE CGA.BAS
+```
+
+On Windows, run
+
+```bat
+cd gwbasic
+..\pc\pc.exe -r:. -cga GWBASIC.EXE CGA.BAS
+```
+
+The GUI supports 40- and 80-column text, 320 × 200 four-color graphics (BIOS modes 4 and 5) and 640 × 200 two-color graphics (mode 6). The monitor simulates RGBI output. Programs can draw through BIOS pixel calls or directly into the two interleaved banks at B800:0000 and B800:2000. Palette changes take effect even if the pixels stay the same.
+
+Use `-cga` for programs that detect the graphics adapter. It suppresses EGA/VGA detection so Turbo Pascal 5.5 can select `CGA.BGI` automatically. Keep the driver and any required font files in the DOS program directory. Programs that select a CGA mode explicitly can run without the switch.
+
+The emulator handles standard CGA display modes and colors. Composite artifact colors, precise retrace timing, custom CRTC timings, EGA/VGA graphics, and DOS mouse input are unsupported.
 
 ## Linux, WSLg and macOS
 
@@ -47,3 +73,5 @@ Both builds download and verify [CGA.F08](https://github.com/viler-int10h/vga-te
 Run `./pc/smoke.sh` on Linux or macOS, or `powershell -NoProfile -ExecutionPolicy Bypass -File pc\smoke.ps1` on Windows. On headless Linux, use `SDL_VIDEODRIVER=dummy ./pc/smoke.sh`.
 
 The temporary test build switches fullscreen on and off, ignores an F11 repeat, and hides and restores the keyboard. The DOS program in `smoke.hex` checks its argument, BIOS F10 and Shift+K input, and the corresponding press and release scan codes on port 60h. It exits with code 75 on success.
+
+The smoke build also checks CGA scanlines and palette changes before the CRT effects. After building the regular GUI, run `python3 pc/test_cga.py` (Windows `python pc\test_cga.py`) to check BIOS services, direct video memory, text pages and mode switches using SDL’s dummy driver.

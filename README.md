@@ -12,13 +12,14 @@ directly from the command line or shell/batch script in the current console
 window. This makes DOS compilers act like native apps on modern platforms.
 
 For a windowed display, the [IBM PC app](pc/README.md) runs the same emulator
-with an SDL2 color monitor and a clickable 83-key keyboard.
+with an SDL2 color monitor, [CGA graphics](pc/README.md#cga-graphics) and
+a clickable 83-key keyboard.
 
 The emulator will work with applications that hook interrupts via the DOS
 mechanism or by directly writing to memory. This includes support for int9
 and int0x1c in applications like Microsoft QuickBasic and the Brief Editor.  
-However it does not provide support for graphics, sound, mouse, or anything
-else that is not needed for simple text-mode apps.
+The command-line emulator remains text-only. Neither version emulates sound
+or a DOS mouse.
 
 It also includes a disassembler that is used when tracing program execution
 which is useful when debugging why apps don't work properly.

@@ -1,5 +1,6 @@
-// IBM CGA text display. The output is a top-down 32-bit RGB888 buffer.
+// IBM CGA display. The output is a top-down 32-bit RGB888 buffer.
 #pragma once
+#include "cga.hxx"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -100,7 +101,7 @@ private:
 public:
     explicit CRT(const uint8_t *font) : rom(font),map(width*height),frame(width*height) {}
 
-    const uint32_t *render(const Screen& screen,int rows,int cursor) {
+    void prepare(int rows) {
         if (lines!=rows*8) {
             lines=rows*8;
             dots.assign(stride*(lines+2*pad),{});
@@ -109,16 +110,37 @@ public:
                 for (int x=0;x<width;++x)
                     map[y*width+x]=optics(x,y);
         }
-        for (int i=0;i<80*rows;++i) {
+    }
+
+    const uint32_t *graphics(const CGA &cga,const uint8_t *video) {
+        prepare(25);
+        for (int y=0;y<200;++y) {
+            uint8_t row[640];
+            cga.scanline(video,y,row);
+            Light *p=&dots[(pad+y)*stride+pad];
+            for (int x=0;x<640;++x) p[x]=palette[row[x]];
+        }
+        return finish();
+    }
+
+    const uint32_t *render(const Screen& screen,int columns,int rows,int cursor) {
+        prepare(rows);
+        int scale=80/columns;
+        for (int i=0;i<columns*rows;++i) {
             Cell c=screen[i];
             Light fg=palette[c.attr&15], bg=palette[c.attr>>4];
             for (int y=0;y<8;++y) {
                 unsigned bits=rom[c.glyph*8+y];
                 if (i==cursor && y>=6) bits=255;
-                Light *p=&dots[(pad+i/80*8+y)*stride+pad+i%80*8];
-                for (int x=0;x<8;++x) p[x]=(bits&(128>>x))?fg:bg;
+                Light *p=&dots[(pad+i/columns*8+y)*stride+pad+i%columns*8*scale];
+                for (int x=0;x<8*scale;++x) p[x]=(bits&(128>>(x/scale)))?fg:bg;
             }
         }
+        return finish();
+    }
+
+private:
+    const uint32_t *finish() {
         diffuse();
         for (size_t i=0;i<map.size();++i) {
             const Sample& p=map[i];

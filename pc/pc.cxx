@@ -145,6 +145,12 @@ void close() {
 }
 
 bool open() {
+#ifdef PC_SMOKE
+    if (!smokeCGA()) {
+        fprintf(stderr,"CGA scanline test failed\n");
+        return false;
+    }
+#endif
     SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_WINDOWS_NO_CLOSE_ON_ALT_F4,"1");
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY,"linear");
@@ -231,19 +237,37 @@ bool poll() {
 
 bool frameDue() { return SDL_GetTicks()-lastFrame>=16; }
 
-void display(const uint8_t *video,int rows,int cursor) {
+const uint8_t *rom() { return font; }
+
+void display(const CGA &cga,const uint8_t *video,int rows,int cursor) {
     if (!frameDue() || rows<1 || rows>50) return;
     lastFrame=SDL_GetTicks();
     static CRT crt(font);
     static Screen screen{};
+    static uint8_t pixels[CGA::size];
+    static CGA previous;
     static int oldRows,oldCursor;
-    if (lastFrame%540>=270) cursor=-1;
-    size_t bytes=80*rows*sizeof(Cell);
-    if (oldRows!=rows || oldCursor!=cursor || memcmp(screen.data(),video,bytes)) {
-        memcpy(screen.data(),video,bytes);
-        oldRows=rows;
-        oldCursor=cursor;
-        SDL_UpdateTexture(monitor,nullptr,crt.render(screen,rows,cursor),CRT::width*4);
+    const uint32_t *frame=nullptr;
+    if (cga.graphics()) {
+        if (previous.control!=cga.control || previous.color!=cga.color ||
+            previous.crtc[12]!=cga.crtc[12] || previous.crtc[13]!=cga.crtc[13] ||
+            memcmp(pixels,video,sizeof pixels)) {
+            memcpy(pixels,video,sizeof pixels);
+            frame=crt.graphics(cga,pixels);
+        }
+    } else {
+        if (lastFrame%540>=270) cursor=-1;
+        size_t bytes=cga.columns()*rows*sizeof(Cell);
+        if (previous.control!=cga.control || oldRows!=rows || oldCursor!=cursor || memcmp(screen.data(),video,bytes)) {
+            memcpy(screen.data(),video,bytes);
+            oldRows=rows;
+            oldCursor=cursor;
+            frame=crt.render(screen,cga.columns(),rows,cursor);
+        }
+    }
+    previous=cga;
+    if (frame) {
+        SDL_UpdateTexture(monitor,nullptr,frame,CRT::width*4);
         paint=true;
     }
     if (visible && dirty) {

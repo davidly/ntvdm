@@ -2,8 +2,7 @@
 // Written by David Lee in late 2022
 // This only simulates a small subset of DOS and BIOS behavior.
 // I only implemented BIOS/DOS calls used by tested apps, so there are some big gaps.
-// Only CGA/EGA/VGA text mode 3 (80 x 25/43/50 color) is supported.
-// No graphics, sound, mouse, or anything else not needed for simple command-line apps.
+// The console supports color text (80 x 25/43/50). The PC GUI also supports CGA graphics.
 // tested apps:
 //    Turbo Pascal 1.00A, 2.00B, 3.02A, 4.0, 5.0, 5.5, 6.0, and 7.0, both the apps and the programs they generate.
 //    masm.exe V1.10 and link.exe V2.00 from MS-DOS v2.0
@@ -101,6 +100,8 @@
 #include "i8086.hxx"
 #ifdef NTVDM_PC
 #include "pc/host.hxx"
+static CGA g_cga;
+static bool g_forceCGA = false;
 #endif
 
 using namespace std;
@@ -275,9 +276,13 @@ struct IntCalled
 
 const uint8_t DefaultVideoAttribute = 7;                          // light grey text
 const uint8_t DefaultVideoMode = 3;                               // 3=80x25 16 colors
-const uint32_t ScreenColumns = 80;
+const uint32_t MaxColumns = 80;
+#ifdef NTVDM_PC
+static uint32_t ScreenColumns = MaxColumns;
+#else
+const uint32_t ScreenColumns = MaxColumns;
+#endif
 const uint32_t DefaultScreenRows = 25;
-const uint32_t ScreenColumnsM1 = ScreenColumns - 1;               // columns minus 1
 const uint32_t ScreenBufferSegment = 0xb800;                      // location in i8086 physical RAM of CGA display. 16k, 4k per page.
 const uint32_t MachineCodeSegment = 0x0060;                       // machine code for keyboard/etc. starts here
 const uint16_t AppSegment = 0x1000 / 16;                          // base address for apps in the vm. 4k. DOS uses 0x1920 == 6.4k
@@ -293,7 +298,7 @@ const uint16_t OffsetSystemFileTable = 0xf0;
 CDJLTrace tracer;
 
 static uint16_t g_segHardware = ScreenBufferSegment; // first byte beyond where apps have available memory
-static uint16_t blankLine[ScreenColumns] = {0};      // an optimization for filling lines with blanks
+static uint16_t blankLine[MaxColumns] = {0};      // an optimization for filling lines with blanks
 #ifdef _WIN32                                        // only locked by the Windows-only code paths below;
 static std::mutex g_mtxEverything;                   // some cross-compiled targets (e.g. m68k newlib) lack std::mutex entirely
 #endif
@@ -689,6 +694,7 @@ static void usage( char const * perr )
     printf( "  -87              enable the 8087 math coprocessor\n" );
     printf( "  -b               load/run program as the boot sector at 07c0:0000\n" );
 #ifdef NTVDM_PC
+    printf( "  -cga             report a CGA adapter to graphics programs\n" );
     printf( "  -C:rows          set the initial text mode (25, 43 or 50 rows)\n" );
     printf( "  F11 toggles fullscreen. F12 shows or hides the PC keyboard.\n" );
 #else
@@ -842,16 +848,19 @@ uint64_t time_since_last()
     return duration;
 } //time_since_last
 
+static uint16_t TextPageSize() { return 40 == ScreenColumns ? 0x800 : 0x1000; }
+static int TextPageCount() { return 40 == ScreenColumns ? 8 : 4; }
+
 uint8_t GetActiveDisplayPage()
 {
     uint8_t activePage = * cpu.flat_address8( 0x40, 0x62 );
-    assert( activePage <= 3 );
+    assert( activePage < TextPageCount() );
     return activePage;
 } //GetActiveDisplayPage
 
 void SetActiveDisplayPage( uint8_t page )
 {
-    assert( page <= 3 );
+    assert( page < TextPageCount() );
     * cpu.flat_address8( 0x40, 0x62 ) = page;
 } //SetActiveDisplayPage
 
@@ -920,11 +929,15 @@ void TraceBiosInfo()
 
 uint8_t * GetVideoMem( uint8_t displayPage )
 {
-    return cpu.flat_address8( ScreenBufferSegment, 0x1000 * displayPage );
+    return cpu.flat_address8( ScreenBufferSegment, TextPageSize() * displayPage );
 } //GetVideoMem
 
 bool DisplayUpdateRequired()
 {
+#ifdef NTVDM_PC
+    if ( g_cga.graphics() )
+        return false; // the SDL host compares both banks at frame time
+#endif
     return ( 0 != memcmp( g_bufferLastUpdate, GetVideoMem( GetActiveDisplayPage() ), ScreenColumns * GetScreenRows() * 2 ) );
 } //DisplayUpdateRequired
 
@@ -2015,7 +2028,7 @@ void traceDisplayBuffers()
     for ( int i = 0; i < 2; i++ )
     {
         tracer.Trace( "  cga memory buffer %d\n", i );
-        uint8_t * pbuf = cpu.flat_address8( ScreenBufferSegment, (uint16_t) ( 0x1000 * i ) );
+        uint8_t * pbuf = cpu.flat_address8( ScreenBufferSegment, (uint16_t) ( TextPageSize() * i ) );
         for ( size_t y = 0; y < GetScreenRows(); y++ )
         {
             size_t yoffset = y * ScreenColumns * 2;
@@ -2033,7 +2046,7 @@ void traceDisplayBuffers()
 void printDisplayBuffer( int buffer )
 {
     printf( "  cga memory buffer %d\n", buffer );
-    uint8_t * pbuf = cpu.flat_address8( ScreenBufferSegment, (uint16_t) ( 0x1000 * buffer ) );
+    uint8_t * pbuf = cpu.flat_address8( ScreenBufferSegment, (uint16_t) ( TextPageSize() * buffer ) );
     for ( size_t y = 0; y < GetScreenRows(); y++ )
     {
         size_t yoffset = y * ScreenColumns * 2;
@@ -2131,7 +2144,7 @@ void UpdateDisplayRow( uint32_t y )
 
     memcpy( g_bufferLastUpdate + yoffset, pbuf + yoffset, ScreenColumns * 2 );
     // At most 11 bytes of SGR and 3 bytes of UTF-8 per cell.
-    char acLine[ ScreenColumns * 14 + 1 ];
+    char acLine[ MaxColumns * 14 + 1 ];
     int len = 0;
     uint8_t previous = 0;
     for ( size_t x = 0; x < ScreenColumns; x++ )
@@ -2160,6 +2173,14 @@ void UpdateDisplayRow( uint32_t y )
 bool UpdateDisplay()
 {
     assert( g_use80xRowsMode );
+#ifdef NTVDM_PC
+    if ( g_cga.graphics() )
+    {
+        g_displayPending = false;
+        pc::display( g_cga, GetVideoMem( 0 ), 25, -1 );
+        return false;
+    }
+#endif
     uint8_t * pbuf = GetVideoMem( GetActiveDisplayPage() );
 
     bool redraw = DisplayUpdateRequired();
@@ -2202,7 +2223,7 @@ bool UpdateDisplay()
     uint8_t row, col;
     GetCursorPosition( row, col, GetActiveDisplayPage() );
     bool hidden = ( cpu.mbyte( 0x40, 0x61 ) & 0x60 ) == 0x20;
-    pc::display( pbuf, GetScreenRows(), hidden ? -1 : row * ScreenColumns + col );
+    pc::display( g_cga, pbuf, GetScreenRows(), hidden ? -1 : row * ScreenColumns + col );
 #endif
     return redraw;
 } //UpdateDisplay
@@ -2224,7 +2245,7 @@ void ClearDisplay()
     init_blankline( DefaultVideoAttribute );
 
     for ( size_t y = 0; y < GetScreenRows(); y++ )
-        memcpy( pbuf + ( y * 2 * ScreenColumns ), blankLine, sizeof( blankLine ) );
+        memcpy( pbuf + ( y * 2 * ScreenColumns ), blankLine, ScreenColumns * 2 );
 } //ClearDisplay
 
 #ifdef _WIN32
@@ -2306,6 +2327,9 @@ const IntInfo interrupt_list[] =
     { 0x10, 0x08, "read attributes+character at cursor position" },
     { 0x10, 0x09, "output character" },
     { 0x10, 0x0a, "output character only" },
+    { 0x10, 0x0b, "set CGA palette" },
+    { 0x10, 0x0c, "write graphics pixel" },
+    { 0x10, 0x0d, "read graphics pixel" },
     { 0x10, 0x0e, "write text in teletype mode" },
     { 0x10, 0x0f, "get video mode" },
     { 0x10, 0x10, "set palette registers" },
@@ -3486,6 +3510,10 @@ uint8_t i8086_invoke_in_byte( uint16_t port )
     }
     else if ( 0x3d5 == port )
     {
+#ifdef NTVDM_PC
+        if ( g_cga.index < 18 )
+            return g_cga.crtc[g_cga.index];
+#endif
         return 0;
     }
     else if ( 0x20 == port ) // pic1 int request register
@@ -3549,6 +3577,9 @@ void i8086_invoke_out_byte( uint16_t port, uint8_t val )
 {
     tracer.Trace( "invoke_out_byte port %#x, val %#x\n", port, val );
 
+#ifdef NTVDM_PC
+    g_cga.out( port, val );
+#endif
     if ( 0x20 == port && 0x20 == val ) // End Of Interrupt to 8259A PIC. Enable subsequent interrupts
         g_int9_pending = false;
 
@@ -3569,6 +3600,13 @@ void i8086_invoke_out_byte( uint16_t port, uint8_t val )
 void i8086_invoke_out_word( uint16_t port, uint16_t val )
 {
     tracer.Trace( "invoke_out_word port %#x, val %#x\n", port, val );
+#ifdef NTVDM_PC
+    if ( port == 0x3d4 || port == 0x3d8 )
+    {
+        g_cga.out( port, (uint8_t) val );
+        g_cga.out( port + 1, val >> 8 );
+    }
+#endif
 } //i8086_invoke_out_word
 
 void i8086_invoke_halt()
@@ -4171,8 +4209,159 @@ void send_character( uint8_t c )
     #endif
 } //send_character
 
+#ifdef NTVDM_PC
+static void SetCGAMode( uint8_t mode, bool preserve )
+{
+    g_cga.setMode( mode );
+    ScreenColumns = mode < 2 ? 40 : 80;
+    SetVideoMode( mode );
+    SetVideoModeOptions( ( GetVideoModeOptions() & 0x7f ) | ( preserve ? 0x80 : 0 ) );
+    SetScreenRows( 25 );
+    SetActiveDisplayPage( 0 );
+    cpu.setmword( 0x40, 0x4a, g_cga.columns() );
+    cpu.setmword( 0x40, 0x4c, g_cga.graphics() ? CGA::size : TextPageSize() );
+    cpu.setmword( 0x40, 0x4e, 0 );
+    memset( cpu.flat_address8( 0x40, 0x50 ), 0, 16 );
+    cpu.setmword( 0x40, 0x60, 0x0607 );
+    cpu.setmbyte( 0x40, 0x65, g_cga.control );
+    cpu.setmbyte( 0x40, 0x66, g_cga.color );
+    if ( !preserve )
+    {
+        if ( g_cga.graphics() )
+            memset( GetVideoMem( 0 ), 0, CGA::size );
+        else
+        {
+            uint8_t * video = GetVideoMem( 0 );
+            for ( int i = 0; i < CGA::size; i += 2 )
+            {
+                video[i] = ' ';
+                video[i+1] = DefaultVideoAttribute;
+            }
+        }
+    }
+    ScheduleDisplayUpdate();
+}
+
+static void CGACharacter( uint8_t ch, uint8_t ink )
+{
+    uint8_t row, col;
+    GetCursorPosition( row, col, 0 );
+    uint8_t * video = GetVideoMem( 0 );
+    switch ( ch )
+    {
+        case 7: return;
+        case 8: if ( col ) col--; break;
+        case 10: row++; break;
+        case 13: col = 0; break;
+        default:
+            g_cga.glyph( video, col, row, pc::rom() + 8 * ch, ink );
+            if ( ++col >= g_cga.columns() )
+            {
+                col = 0;
+                row++;
+            }
+    }
+    if ( row >= 25 )
+    {
+        g_cga.scroll( video, 0, 0, g_cga.columns() - 1, 24, 1, false, 0 );
+        row = 24;
+    }
+    SetCursorPosition( row, col, 0 );
+}
+
+// A CGA graphics page occupies both banks. Never let the text BIOS
+// interpret it as character/attribute pairs.
+static bool CGAInterrupt( uint8_t function )
+{
+    if ( g_forceCGA && ( function == 0x12 || function == 0x1a || function == 0x11 ) )
+        return true; // no EGA/VGA extensions during adapter detection
+
+    if ( 0 == function )
+    {
+        uint8_t mode = cpu.al() & 0x7f;
+        // Preserve the existing 43/50-row compatibility handling for
+        // programs which stay in the default 80-column text mode.
+        if ( mode <= 6 && ( 3 != mode || 3 != GetVideoMode() || g_cga.graphics() || g_forceCGA ) )
+        {
+            SetCGAMode( mode, 0 != ( cpu.al() & 0x80 ) );
+            return true;
+        }
+    }
+    if ( !g_cga.graphics() )
+        return false;
+
+    uint8_t * video = GetVideoMem( 0 );
+    uint8_t row, col;
+    switch ( function )
+    {
+        case 2: SetCursorPosition( cpu.dh(), cpu.dl(), 0 ); break;
+        case 3:
+            GetCursorPosition( row, col, 0 );
+            cpu.set_dh( row );
+            cpu.set_dl( col );
+            cpu.set_cx( cpu.mword( 0x40, 0x60 ) );
+            break;
+        case 5: break; // only page zero
+        case 6: case 7:
+            g_cga.scroll( video, cpu.cl(), cpu.ch(), cpu.dl(), cpu.dh(), cpu.al(), 7 == function, cpu.bh() );
+            break;
+        case 8:
+        {
+            GetCursorPosition( row, col, 0 );
+            uint8_t bits[8] = {};
+            for ( int y = 0; y < 8; y++ )
+                for ( int x = 0; x < 8; x++ )
+                    if ( g_cga.read( video, col * 8 + x, row * 8 + y ) )
+                        bits[y] |= 128 >> x;
+            cpu.set_ax( 0 );
+            for ( int ch = 0; ch < 256; ch++ )
+                if ( !memcmp( bits, pc::rom() + 8 * ch, 8 ) )
+                {
+                    cpu.set_al( (uint8_t) ch );
+                    break;
+                }
+            break;
+        }
+        case 9: case 0x0a:
+            GetCursorPosition( row, col, 0 );
+            for ( int i = 0; i < cpu.get_cx() && row < 25; i++ )
+            {
+                g_cga.glyph( video, col, row, pc::rom() + 8 * cpu.al(), cpu.bl() );
+                if ( ++col >= g_cga.columns() )
+                {
+                    col = 0;
+                    row++;
+                }
+            }
+            break;
+        case 0x0b:
+            if ( 0 == cpu.bh() )
+                g_cga.color = ( g_cga.color & 0x20 ) | ( cpu.bl() & 0x1f );
+            else if ( 1 == cpu.bh() )
+                g_cga.color = ( g_cga.color & 0x1f ) | ( ( cpu.bl() & 1 ) << 5 );
+            cpu.setmbyte( 0x40, 0x66, g_cga.color );
+            break;
+        case 0x0c: g_cga.write( video, cpu.get_cx(), cpu.get_dx(), cpu.al() ); break;
+        case 0x0d: cpu.set_al( g_cga.read( video, cpu.get_cx(), cpu.get_dx() ) ); break;
+        case 0x0e: CGACharacter( cpu.al(), cpu.bl() ); break;
+        case 0x0f:
+            cpu.set_al( GetVideoMode() | ( GetVideoModeOptions() & 0x80 ) );
+            cpu.set_ah( g_cga.columns() );
+            cpu.set_bh( 0 );
+            break;
+        case 0x11: break;
+        default: return false;
+    }
+    return true;
+}
+#endif
+
 void handle_int_10( uint8_t c )
 {
+#ifdef NTVDM_PC
+    if ( CGAInterrupt( c ) )
+        return;
+#endif
     uint8_t row, col;
 
     switch( c )
@@ -4270,12 +4459,15 @@ void handle_int_10( uint8_t c )
             // set active display page
 
             uint8_t page = cpu.al();
-            if ( page <= 3 )
+            if ( page < TextPageCount() )
             {
                 PerhapsFlipTo80xRows();
 
                 tracer.Trace( "  set video page to %d\n", page );
                 SetActiveDisplayPage( page );
+#ifdef NTVDM_PC
+                cpu.setmword( 0x40, 0x4e, page * TextPageSize() );
+#endif
                 if ( g_use80xRowsMode )
                 {
                     ScheduleDisplayUpdate();
@@ -4305,6 +4497,10 @@ void handle_int_10( uint8_t c )
                 int cul = (int) (uint8_t) cpu.cl();
                 int rlr = (int) (uint8_t) cpu.dh();
                 int clr = (int) (uint8_t) cpu.dl();
+#ifdef NTVDM_PC
+                if ( clr >= (int) ScreenColumns ) clr = ScreenColumns - 1;
+                if ( rlr >= GetScreenRows() ) rlr = GetScreenRowsM1();
+#endif
 
                 tracer.Trace( "  scroll window up %u lines, rul %u, cul %u, rlr %u, clr %u\n",
                               lines, rul, cul, rlr, clr );
@@ -4358,6 +4554,10 @@ void handle_int_10( uint8_t c )
                 int cul = (int) (uint8_t) cpu.cl();
                 int rlr = (int) (uint8_t) cpu.dh();
                 int clr = (int) (uint8_t) cpu.dl();
+#ifdef NTVDM_PC
+                if ( clr >= (int) ScreenColumns ) clr = ScreenColumns - 1;
+                if ( rlr >= GetScreenRows() ) rlr = GetScreenRowsM1();
+#endif
                 tracer.Trace( "  scroll window down %u lines, rul %u, cul %u, rlr %u, clr %u\n",
                               lines, rul, cul, rlr, clr );
 
@@ -4480,7 +4680,7 @@ void handle_int_10( uint8_t c )
             // advanced cursor. BEL(7), BS(8), LF(A), and CR(D) are honored
 
             uint8_t displayPage = cpu.bh();
-            if ( displayPage > 3 )
+            if ( displayPage >= TextPageCount() )
                 displayPage = 0;
 
             GetCursorPosition( row, col, displayPage );
@@ -4505,7 +4705,7 @@ void handle_int_10( uint8_t c )
                     if ( row >= GetScreenRowsM1() )
                     {
                         tracer.Trace( "  carriage scrolling up a line\n"  );
-                        scroll_up( pbuf, 1, 0, 0, GetScreenRowsM1(), ScreenColumnsM1 );
+                        scroll_up( pbuf, 1, 0, 0, GetScreenRowsM1(), ScreenColumns - 1 );
                     }
                     else
                     {
@@ -5132,6 +5332,10 @@ void wait_for_kbd_to_al()
 
 void output_character( char ch )
 {
+#ifdef NTVDM_PC
+    if ( g_cga.graphics() )
+        return CGACharacter( ch, g_cga.mask() );
+#endif
     if ( g_use80xRowsMode )
     {
         uint8_t row, col;
@@ -5156,7 +5360,7 @@ void output_character( char ch )
             if ( row >= GetScreenRowsM1() )
             {
                 tracer.Trace( "  line feed scrolling up a line\n"  );
-                scroll_up( pbuf, 1, 0, 0, GetScreenRowsM1(), ScreenColumnsM1 );
+                scroll_up( pbuf, 1, 0, 0, GetScreenRowsM1(), ScreenColumns - 1 );
             }
             else
                 row++;
@@ -6972,6 +7176,11 @@ void handle_int_21( uint8_t c )
 
                 if ( 1 == handle || 2 == handle )
                 {
+#ifdef NTVDM_PC
+                    if ( g_cga.graphics() )
+                        output_string( (char *) p, cpu.get_cx() );
+                    else
+#endif
                     if ( g_use80xRowsMode )
                     {
                         uint8_t displayPage = GetActiveDisplayPage();
@@ -6993,7 +7202,7 @@ void handle_int_21( uint8_t c )
                                 if ( row >= GetScreenRowsM1() )
                                 {
                                     tracer.Trace( "  carriage scrolling up a line\n"  );
-                                    scroll_up( pbuf, 1, 0, 0, GetScreenRowsM1(), ScreenColumnsM1 );
+                                    scroll_up( pbuf, 1, 0, 0, GetScreenRowsM1(), ScreenColumns - 1 );
                                 }
                                 else
                                 {
@@ -9583,6 +9792,10 @@ int main( int argc, char * argv[] )
                     showPerformance = true;
                 else if ( 'x' == ca )
                     useVirtualClock = true;
+#ifdef NTVDM_PC
+                else if ( !strcmp( parg + 1, "cga" ) )
+                    g_forceCGA = true;
+#endif
                 else if ( 'c' == parg[1] )
                     g_forceConsole = true;
                 else if ( 'C' == parg[1] )
@@ -9884,6 +10097,13 @@ int main( int argc, char * argv[] )
             }
         }
 
+#ifdef NTVDM_PC
+        if ( g_forceCGA )
+            SetVideoDisplayCombination( 2 );
+        // DOS graphics libraries also read the original PC font directly.
+        memcpy( cpu.flat_address8( 0xf000, 0xfa6e ), pc::rom(), 128 * 8 );
+#endif
+
         // write assembler routines into 0x0600 - 0x0bff. make each function segment-aligned so
         // execution can start at ip 0.
 
@@ -10124,6 +10344,10 @@ int main( int argc, char * argv[] )
             printVideoMemory = true;
 #endif
 
+#ifdef NTVDM_PC
+        if ( g_cga.graphics() )
+            printVideoMemory = false;
+#endif
         if ( printVideoMemory )
             printDisplayBuffer( GetActiveDisplayPage() );
 
