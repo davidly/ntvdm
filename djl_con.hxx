@@ -136,6 +136,7 @@ class ConsoleConfiguration
             WINDOWPLACEMENT oldWindowPlacement;
             CONSOLE_SCREEN_BUFFER_INFOEX oldScreenInfo;
             DWORD oldOutputConsoleMode, oldInputConsoleMode;
+            bool outputModeChanged;
             CONSOLE_CURSOR_INFO oldCursorInfo;
             int16_t setWidth;
             UINT oldOutputCP;
@@ -148,6 +149,16 @@ class ConsoleConfiguration
         bool inputEstablished, outputEstablished;
 
 #ifdef _WIN32
+        // Plain text also needs delayed wrapping. A CR/LF after the last
+        // column must advance only one row, even before the first ESC.
+        void EnableDelayedWrap()
+        {
+            if ( outputModeChanged || !GetConsoleMode( consoleOutputHandle, &oldOutputConsoleMode ) )
+                return;
+            DWORD mode = oldOutputConsoleMode | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN;
+            if ( mode != oldOutputConsoleMode )
+                outputModeChanged = SetConsoleMode( consoleOutputHandle, mode ) != 0;
+        }
         // this function takes Windows keyboard input and produces Linux keyboard input
         bool process_key_event( INPUT_RECORD & rec, char * pout )
         {
@@ -373,7 +384,7 @@ class ConsoleConfiguration
     public:
         #ifdef _WIN32
             ConsoleConfiguration() : oldOutputConsoleMode( 0 ), oldInputConsoleMode( 0 ),
-                                     setWidth( 0 ), oldOutputCP( 0 ),
+                                     outputModeChanged( false ), setWidth( 0 ), oldOutputCP( 0 ),
                                      inputEstablished( false ), outputEstablished( false )
             {
                 _setmode( _fileno( stdin ), _O_BINARY ); // stop the CRT from treating 0x1A as EOF
@@ -385,6 +396,7 @@ class ConsoleConfiguration
 
                 consoleOutputHandle = GetStdHandle( STD_OUTPUT_HANDLE );
                 consoleInputHandle = GetStdHandle( STD_INPUT_HANDLE );
+                EnableDelayedWrap();
 
                 EstablishConsoleInput();
 
@@ -451,7 +463,8 @@ class ConsoleConfiguration
                 RestoreConsoleInput();
 
             #ifdef _WIN32
-                GetConsoleMode( consoleOutputHandle, &oldInputConsoleMode );
+                if ( !GetConsoleMode( consoleInputHandle, &oldInputConsoleMode ) )
+                    return;
 
                 if ( 0 == pCtrlCRoutine )
                 {
@@ -549,12 +562,7 @@ class ConsoleConfiguration
                     SetConsoleScreenBufferSize( consoleOutputHandle, newSize );
                 }
             
-                DWORD dwMode = 0;
-                GetConsoleMode( consoleOutputHandle, &dwMode );
-                oldOutputConsoleMode = dwMode;
-                dwMode |= ( ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN );
-                tracer.Trace( "old and new console output mode: %04x, %04x\n", oldOutputConsoleMode, dwMode );
-                SetConsoleMode( consoleOutputHandle, dwMode );
+                EnableDelayedWrap();
             #else
                 if ( isatty( fileno( stdout ) ) )
                 {
@@ -608,12 +616,17 @@ class ConsoleConfiguration
                         SetConsoleScreenBufferInfoEx( consoleOutputHandle, & oldScreenInfo );
                         SetWindowPlacement( GetConsoleWindow(), & oldWindowPlacement );
                     }
-    
-                    SetConsoleMode( consoleOutputHandle, oldOutputConsoleMode );
                 #endif
 
                 outputEstablished = false;
             }
+            #ifdef _WIN32
+                if ( outputModeChanged )
+                {
+                    SetConsoleMode( consoleOutputHandle, oldOutputConsoleMode );
+                    outputModeChanged = false;
+                }
+            #endif
         } //RestoreConsoleOutput
 
         void RestoreConsole( bool clearScreen = true )
