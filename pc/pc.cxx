@@ -228,7 +228,7 @@ void close() {
 
 bool open() {
 #ifdef PC_SMOKE
-    if (!smokeCGA() || !smokeVGA()) {
+    if (!smokeCGA() || !smokeVGA() || !smokeRaster()) {
         fprintf(stderr,"Video scanline test failed\n");
         return false;
     }
@@ -361,7 +361,7 @@ const uint8_t *rom() { return font; }
 void display(VGA &adapter,const uint8_t *video,int rows,int cursor) {
     if (!frameDue() || rows<1 || rows>50) return;
     lastFrame=SDL_GetTicks();
-    pointer.mode(adapter.graphics(),adapter.columns(),rows,adapter.height());
+    pointer.mode(adapter.graphics(),adapter.columns(),rows,adapter.scanHeight());
     static bool wasVisible=false;
     bool moved=pointer.dirty && (pointer.visible() || wasVisible);
     pointer.dirty=false;

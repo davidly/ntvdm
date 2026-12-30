@@ -58,6 +58,57 @@ static bool smokeVGA() {
     return ok;
 }
 
+// Sample just before and after blanking and vertical sync. These tests use
+// exact emulated dot positions, independent of host scheduling.
+static bool smokeRaster() {
+    auto sample=[](Raster r,unsigned x,unsigned y) {
+        uint64_t ticks=y*r.dots+x;
+        return r.status((ticks*1000000000+r.hz-1)/r.hz);
+    };
+    for (int mode:{3,6,0x10,0x12,0x13}) {
+        vga.setMode(mode);
+        Raster r=mode==6?Raster::cga():vga.raster();
+        if (r.lines!=unsigned(mode==6?262:mode==0x12?525:449)) return false;
+        if (sample(r,r.visibleDots-1,0)!=0 || sample(r,r.visibleDots,0)!=1 ||
+            sample(r,0,r.visibleLines)!=1 || sample(r,0,r.sync-1)!=1 ||
+            sample(r,0,r.sync)!=9 || sample(r,0,r.sync+r.syncWidth)!=1 ||
+            sample(r,0,r.lines)!=0) return false;
+    }
+    // Switch from mode 13h to byte-addressed 320x240 and flip to page 1.
+    auto crtc=[](uint8_t index,uint8_t data) {
+        vga.out(0x3d4,index);
+        vga.out(0x3d5,data);
+    };
+    vga.out(0x3c4,4); vga.out(0x3c5,6);
+    crtc(6,0x0d);
+    if (vga.in(0x3d5)!=0xbf) return false; // protected
+    crtc(0x11,0x2c);
+    crtc(6,0x0d); crtc(7,0x3e); crtc(0x10,0xea); crtc(0x12,0xdf);
+    crtc(0x14,0); crtc(0x17,0xe3);
+    if (vga.scanHeight()!=240 || vga.raster().lines!=527) return false;
+    vga.out(0x3c4,2); vga.out(0x3c5,8);
+    vga.busWrite(2*19200-1,123);
+    uint8_t row[640];
+    vga.scanline(nullptr,239,row);
+    if (row[639]) return false;
+    crtc(12,0x4b);
+    vga.scanline(nullptr,239,row);
+    if (row[637] || row[638]!=123 || row[639]!=123) return false;
+    crtc(19,42); // wider virtual screen
+    vga.busWrite(19200+84,91);
+    vga.scanline(nullptr,1,row);
+    if (row[6]!=91) return false;
+    vga.out(0x3c0,0x33); vga.out(0x3c0,2); // pan left one pixel
+    vga.scanline(nullptr,1,row);
+    if (row[4]!=91 || row[6]) return false;
+    vga.busWrite(0,67);
+    crtc(7,0x2e); crtc(9,1); crtc(24,3); // split after two double-scanned rows
+    vga.scanline(nullptr,2,row);
+    if (row[4]!=67) return false;
+    vga.setMode(3);
+    return true;
+}
+
 // Exercise the same pointer path as the release build, with logical
 // coordinates supplied after SDL's usual window scaling.
 static bool mousePoll(SDL_Event *out) {

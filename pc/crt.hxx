@@ -126,7 +126,8 @@ public:
     }
 
     const uint32_t *graphics(const VGA &adapter,const uint8_t *video) {
-        prepare(adapter.height());
+        int heightLines=adapter.scanHeight();
+        prepare(heightLines);
         Light colors[256];
         if (adapter.enhanced()) {
             for (int i=0;i<256;++i) {
@@ -134,7 +135,7 @@ public:
                 colors[i]=Light{float(rgb[0]),float(rgb[1]),float(rgb[2])}*(255.f/63);
             }
         }
-        for (int y=0;y<adapter.height();++y) {
+        for (int y=0;y<heightLines;++y) {
             uint8_t row[640];
             adapter.scanline(video,y,row);
             const auto &m=pc::pointer;

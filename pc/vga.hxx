@@ -2,19 +2,71 @@
 // planes, while legacy B800 modes continue to use ordinary guest memory.
 #pragma once
 #include "cga.hxx"
+#include "raster.hxx"
 
 struct VGA : CGA {
     uint8_t planes[4][65536]={}, latch[4]={};
     uint8_t seq[8]={},gc[16]={},attr[32]={},dac[256][3]={};
     uint8_t si=0,gi=0,ai=0,readIndex=0,writeIndex=0,component=0,pelMask=255;
     bool attrData=false,reading=false,dirty=false;
+    uint8_t misc=0x67;
     int mode=3;
+    VGA() { setMode(3); }
+
+    Raster raster() const { return Raster::vga(crtc,misc,seq[1]); }
+    uint8_t status(uint64_t ns,bool cga) {
+        attrData=false;
+        return (cga?Raster::cga():raster()).status(ns);
+    }
+    void timing() {
+        // Standard VGA horizontal counters, including the 9-dot text clock.
+        bool text=!graphics();
+        bool narrow=columns()==40 && !packed();
+        seq[1]=(text?0:1)|(narrow?8:0);
+        misc=text?0x67:0x63;
+        memset(crtc,0,sizeof crtc);
+        crtc[0]=narrow?45:95;
+        crtc[1]=narrow?39:79;
+        crtc[2]=crtc[1]+1;
+        crtc[3]=0x82;
+        crtc[4]=narrow?42:84;
+        crtc[5]=0x80;
+        crtc[19]=packed()?40:columns()/2;
+        crtc[20]=packed()?0x40:0;
+        crtc[23]=packed()?0xa3:0xe3;
+        crtc[24]=0xff;
+        int h=height();
+        crtc[9]=0x40|(text?15:h==200?1:0);
+        if (h==480) {
+            misc=0xe3;
+            crtc[6]=0x0b; crtc[7]=0x3e;
+            crtc[16]=0xea; crtc[17]=0x8c; crtc[18]=0xdf;
+            crtc[21]=0xe7; crtc[22]=4;
+        } else if (h==350) {
+            misc=0xa3;
+            crtc[6]=0xbf; crtc[7]=0x1f;
+            crtc[16]=0x83; crtc[17]=0x85; crtc[18]=0x5d;
+            crtc[21]=0x63; crtc[22]=0xba;
+        } else {
+            crtc[6]=0xbf; crtc[7]=0x1f;
+            crtc[16]=0x9c; crtc[17]=0x8e; crtc[18]=0x8f;
+            crtc[21]=0x96; crtc[22]=0xb9;
+        }
+    }
     bool enhanced() const { return mode>=0x0d; }
     bool packed() const { return mode==0x13; }
     bool graphics() const { return enhanced() || CGA::graphics(); }
     bool high() const { return enhanced()?mode!=0x0d && !packed():CGA::high(); }
     int columns() const { return enhanced()?(high()?80:40):CGA::columns(); }
     int height() const { return mode==0x0f || mode==0x10 ? 350 : mode==0x11 || mode==0x12 ? 480 : 200; }
+    // BIOS geometry stays fixed when a program unchains mode 13h. Only
+    // scanout and pointer coordinates follow the new vertical resolution.
+    int scanHeight() const {
+        if (!packed() || (seq[4]&8)) return height();
+        unsigned h=raster().visibleLines/((crtc[9]&31)+1);
+        if (crtc[9]&128) h/=2;
+        return h>=1 && h<=480?int(h):height();
+    }
     int charHeight() const { return height()==350?14:height()==480?16:8; }
     int rows() const { return height()/charHeight(); }
     int pageSize() const {
@@ -59,7 +111,15 @@ struct VGA : CGA {
     void setMode(int value,bool preserve=false) {
         mode=value;
         dirty=true;
-        if (!enhanced()) return CGA::setMode(value);
+        if (!enhanced()) {
+            CGA::setMode(value);
+            timing();
+            gc[6]=graphics()?15:14;
+            seq[2]=3;
+            seq[4]=2;
+            attrData=false;
+            return;
+        }
         if (!preserve) memset(planes,0,sizeof planes);
         memset(latch,0,sizeof latch);
         memset(seq,0,sizeof seq);
@@ -75,6 +135,7 @@ struct VGA : CGA {
         si=gi=ai=component=readIndex=writeIndex=0;
         crtc[12]=crtc[13]=0;
         control=0x0a;
+        timing();
         palette();
     }
     uint8_t in(int port) {
@@ -91,7 +152,9 @@ struct VGA : CGA {
                 if (++component==3) { component=0; ++readIndex; }
                 return v;
             }
-            case 0x3cc: return 0x67;
+            case 0x3cc: return misc;
+            case 0x3d4: return index;
+            case 0x3d5: return index<sizeof crtc?crtc[index]:0;
             case 0x3ce: return gi;
             case 0x3cf: return gc[gi];
         }
@@ -104,8 +167,22 @@ struct VGA : CGA {
                 else { attr[ai]=value; dirty=true; }
                 attrData=!attrData;
                 break;
+            case 0x3c2: misc=value; break;
+            case 0x3d5:
+                if (index>=sizeof crtc) break;
+                // Protection locks registers 0-7 except line compare bit 8.
+                if (index<8 && (crtc[17]&128)) {
+                    if (index!=7) break;
+                    value=(crtc[7]&~16)|(value&16);
+                }
+                crtc[index]=value;
+                dirty=true;
+                break;
             case 0x3c4: si=value&7; break;
-            case 0x3c5: seq[si]=value; break;
+            case 0x3c5:
+                if ((si==1 || si==4) && seq[si]!=value) dirty=true;
+                seq[si]=value;
+                break;
             case 0x3c6: pelMask=value; dirty=true; break;
             case 0x3c7: readIndex=value; reading=true; component=0; break;
             case 0x3c8: writeIndex=value; reading=false; component=0; break;
@@ -119,10 +196,26 @@ struct VGA : CGA {
             default: CGA::out(port,value);
         }
     }
+    // Graphics controller register 6 selects a window within A0000-BFFFF.
+    // Unselected addresses read as an open bus and discard writes.
+    bool decode(unsigned &addr) const {
+        static constexpr unsigned base[]={0,0,0x10000,0x18000};
+        static constexpr unsigned length[]={0x20000,0x10000,0x8000,0x8000};
+        unsigned map=(gc[6]>>2)&3;
+        addr-=base[map];
+        return (misc&2) && addr<length[map];
+    }
+    uint8_t busRead(unsigned addr) {
+        return decode(addr)?load(addr):0xff;
+    }
+    void busWrite(unsigned addr,uint8_t value) {
+        if (decode(addr)) store(addr,value);
+    }
     // A read always loads all four latches, even in color compare mode.
     uint8_t load(unsigned addr) {
         unsigned p=gc[4]&3;
         if (seq[4]&8) { p=addr&3; addr>>=2; }
+        addr&=65535;
         uint8_t match=255;
         for (int i=0;i<4;++i) {
             latch[i]=planes[i][addr];
@@ -135,6 +228,7 @@ struct VGA : CGA {
         // data (0), expanded color bits (2), or a rotated bit mask (3).
         int enable=seq[2], op=gc[5]&3, rot=gc[3]&7;
         if (seq[4]&8) { enable&=1<<(addr&3); addr>>=2; }
+        addr&=65535;
         uint8_t rotated=(data>>rot)|(data<<(8-rot));
         uint8_t bits=gc[8];
         if (op==3) bits&=rotated;
@@ -180,9 +274,23 @@ struct VGA : CGA {
     }
     void scanline(const uint8_t *ram,int y,uint8_t *dots) const {
         if (!enhanced()) return CGA::scanline(ram,y,dots);
+        if (seq[1]&32) { memset(dots,0,640); return; }
         int base=(crtc[12]<<8)|crtc[13];
+        int pan=attr[0x13]&7;
+        int repeat=((crtc[9]&31)+1)*((crtc[9]&128)?2:1);
+        int split=crtc[24]|((crtc[7]&16)<<4)|((crtc[9]&64)<<3);
+        int line=y*repeat;
+        if (line>split) {
+            line-=split+1;
+            base=0;
+            if (attr[16]&32) pan=0;
+        } else line+=crtc[8]&31;
+        // Offset counts pairs of bytes per plane. In 256-color modes
+        // consecutive pixels come from successive planes at one address.
+        base+=(line/repeat)*crtc[19]*2;
+        if (packed()) pan/=2;
         for (int x=0;x<columns()*8;++x) {
-            uint8_t v=pixel(x,y,base);
+            uint8_t v=pixel(x+pan,0,base);
             *dots++=v;
             if (!high()) *dots++=v;
         }

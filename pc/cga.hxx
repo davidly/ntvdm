@@ -6,7 +6,7 @@
 struct CGA {
     static constexpr int size=0x4000;
     uint8_t control=0x29, color=0x30;
-    uint8_t index=0, crtc[18]={};
+    uint8_t index=0, crtc[25]={}; // VGA extends the original 18 registers
 
     bool graphics() const { return (control&2)!=0; }
     bool high() const { return (control&16)!=0; }

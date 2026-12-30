@@ -37,7 +37,7 @@ The GUI supports 40- and 80-column text, 320 × 200 four-color graphics (BIOS mo
 
 Use `-cga` for programs that detect the graphics adapter. It suppresses EGA/VGA detection so Turbo Pascal 5.5 can select `CGA.BGI` automatically. Keep the driver and any required font files in the DOS program directory. Programs that select a CGA mode explicitly can run without the switch.
 
-The emulator handles standard CGA display modes and colors. Composite artifact colors and precise retrace timing are unsupported.
+With `-cga`, the GUI uses a fixed CGA scan rate near 60 Hz. Composite artifact colors and custom 6845 timings are unsupported.
 
 ## EGA and VGA graphics
 
@@ -71,7 +71,15 @@ cd qbx
 
 Programs can use BIOS graphics calls, access video memory at A000:0000 and program the palette. The emulator handles plane selection, latches, color comparison, write modes 0–3, graphics pages and the VGA DAC. Turbo Pascal programs using the Graph unit need `EGAVGA.BGI` in the driver directory.
 
-The taller BIOS graphics fonts are scaled from the PC character ROM. Custom video timings, unchained Mode X layouts and VESA/SVGA modes are outside the supported set. The command-line emulator remains text-only.
+### Video memory and timing
+
+The default GUI reserves A0000h–BFFFFh for video, leaving a 640 KiB ceiling for conventional RAM. In EGA/VGA graphics modes, [graphics controller register 6](https://courses.cs.vt.edu/~cs3204/fall2007/pintos-stanford-anon/specs/freevga/vga/graphreg.htm) selects the 128 KiB window, the 64 KiB window at A000h, or either 32 KiB window at B000h or B800h. Changing this register does not resize the DOS allocation pool.
+
+For programs that need more memory, `-cga` and the text-only command-line emulator normally allow DOS allocations up to B8000h (736 KiB). The BIOS still reports 640 KiB. DOS and the program itself consume part of the available memory.
+
+Programs can poll port 3DAh for display blanking (bit 0) and vertical retrace (bit 3). Timing follows the [VGA CRT controller counters](https://jhuopsys.github.io/spring2026/assign/pintos/specs/freevga/vga/crtcreg.htm) and the pixel clock. Use `-x` to advance the scan from emulated CPU cycles. SDL presents complete frames independently, so changes made partway through a scanline or frame may appear across the entire picture.
+
+The GUI supports common 320-pixel-wide unchained Mode X layouts, including 320 × 240 with page flipping. The display reads the programmed start address, row stride, horizontal panning and split-screen line. Arbitrary modelines and VESA/SVGA modes remain unsupported. The taller BIOS graphics fonts are scaled from the PC character ROM.
 
 ## DOS mouse
 
@@ -127,7 +135,7 @@ The temporary test build switches fullscreen on and off, ignores an F11 repeat, 
 
 The smoke build also checks CGA scanlines and palette changes before the CRT effects. After building the regular GUI, run `python3 pc/test_cga.py` (Windows `python pc\test_cga.py`) to check BIOS services, direct video memory, text pages and mode switches using SDL’s dummy driver.
 
-Run `python3 pc/test_vga.py` (Windows `python pc\test_vga.py`) to exercise BIOS modes 0Dh–13h, direct video memory, palette registers, DOS file transfers and Microsoft BASIC graphics.
+Run `python3 pc/test_vga.py` (Windows `python pc\test_vga.py`) to exercise BIOS modes 0Dh–13h, graphics memory windows, palette registers, retrace periods, DOS file transfers and Microsoft BASIC graphics. The SDL smoke test also checks scan timing, Mode X page flips, panning and split screens.
 
 Run `python3 pc/test_mouse.py` (Windows `python pc\test_mouse.py`) to build a temporary GUI and test INT 33h with simulated SDL input in text, CGA, EGA and VGA modes.
 

@@ -109,6 +109,7 @@ struct i8086
     void enable_8087();
     bool has_8087() const;
 
+    uint64_t slice_cycles() const { return cycles; }
     uint64_t emulate( uint64_t maxcycles );             // execute up to about maxcycles
     void exit_emulate_early( void );                    // tell the emulator not to wait for maxcycles to return
     bool external_interrupt( uint8_t interrupt_num );   // invoke this simulated hardware/external interrupt immediately
@@ -227,24 +228,24 @@ struct i8086
     } //read_iword
 
     // Operands may point to either a register or guest RAM. Only the SDL
-    // build maps the 64 KiB aperture at A0000 to the graphics controller.
+    // build maps the A0000-BFFFF aperture to the graphics controller.
 #ifdef NTVDM_PC
     static bool video_address( const void * p )
     {
-        return vga.enhanced() && (uintptr_t) p - (uintptr_t) ( memory + 0xa0000 ) < 65536;
+        return vga.enhanced() && (uintptr_t) p - (uintptr_t) ( memory + 0xa0000 ) < 0x20000;
     }
 #endif
     static uint8_t read_byte( uint8_t * p )
     {
 #ifdef NTVDM_PC
-        if ( video_address( p ) ) return vga.load( p - ( memory + 0xa0000 ) );
+        if ( video_address( p ) ) return vga.busRead( p - ( memory + 0xa0000 ) );
 #endif
         return *p;
     }
     static void write_byte( uint8_t * p, uint8_t value )
     {
 #ifdef NTVDM_PC
-        if ( video_address( p ) ) return vga.store( p - ( memory + 0xa0000 ), value );
+        if ( video_address( p ) ) return vga.busWrite( p - ( memory + 0xa0000 ), value );
 #endif
         *p = value;
     }

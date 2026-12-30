@@ -132,6 +132,38 @@ check('DOS write from video RAM', '83 f8 04')
 emit('b4 3e cd 21')
 pixel(0, 0, 1)
 pixel(3, 0, 4)
+# Map the same four planes through each graphics controller window.
+bios(0x12)
+for map_id, segment in enumerate((0xa000, 0xa000, 0xb000, 0xb800)):
+    reg(6, 1 + 4*map_id)
+    emit(f'b8 {word(segment)} 8e c0 26 c6 06 00 00 {128 >> map_id:02x}')
+    pixel(map_id, 0, 15)
+    if map_id:
+        other = 0xb800 if segment == 0xa000 else 0xa000
+        emit(f'b8 {word(other)} 8e c0 26 c6 06 00 00 00 26 a0 00 00')
+        check('unmapped memory returns open bus', '3c ff')
+        pixel(map_id, 0, 15)
+
+# A word straddling the edge of the 32 KiB window accesses only one byte.
+reg(6, 9)
+emit('b8 00 b0 8e c0 26 c7 06 ff 7f ab cd 26 a1 ff 7f')
+check('word crosses end of B000', '3d ab ff')
+emit('ba c2 03 b0 e1 ee 26 a0 ff 7f')
+check('VGA RAM disabled', '3c ff')
+emit('ba cc 03 ec')
+check('miscellaneous register readback', '3c e1')
+emit('ba c2 03 b0 e3 ee 26 a0 ff 7f')
+check('VGA RAM reenabled', '3c ab')
+bios(0x13)
+reg(6, 0x0d, 0x3d4)
+emit('ed')
+check('CRTC protection', '3d 06 bf')
+reg(0x11, 0x2c, 0x3d4)
+reg(6, 0x0d, 0x3d4)
+emit('ed')
+check('unlocked vertical total', '3d 06 0d')
+emit('ba c0 03 b0 21 ee ba da 03 ec ba c0 03 b0 22 ee b0 12 ee 42 ec')
+check('status read resets attribute index phase', '3c 12')
 bios(3)
 bios(0x0f00)
 check('back to text', '3d 03 50')
@@ -151,6 +183,22 @@ with tempfile.TemporaryDirectory() as directory:
     if pixels.read_bytes()[4:] != bytes([137, 171, 137, 171]):
         raise SystemExit('Unexpected pixel data saved from A000')
     print(f'{len(checks)} EGA/VGA checks passed.')
+
+    # IN AL,DX / INC CX / TEST AL,8 / Jcc takes 30 cycles per taken
+    # iteration. Measure rising edge to rising edge with interrupts masked.
+    for mode, options, hz in [(6, ['-cga'], 59.92), (0x10, [], 70.09),
+                              (0x12, [], 59.94), (0x13, [], 70.09)]:
+        program = bytearray.fromhex(f'b8 {word(mode)} cd 10 fa ba da 03')
+        program.extend(bytes.fromhex('ec a8 08 75 fb ec a8 08 74 fb 31 c9'))
+        program.extend(bytes.fromhex('ec 41 a8 08 75 fa ec 41 a8 08 74 fa'))
+        expected = round(4770000 / hz / 30)
+        program.extend(bytes.fromhex(f'81 f9 {word(expected-4)} 72 0b '
+                                     f'81 f9 {word(expected+4)} 77 05 '
+                                     'fb b8 00 4c cd 21 fb b8 01 4c cd 21'))
+        (folder / 'SYNC.COM').write_bytes(program)
+        subprocess.run([str(exe), *flags, *options, '-x', '-r:.', 'SYNC.COM'],
+                       cwd=folder, env=env, timeout=5, check=True)
+    print('CGA and VGA retrace periods passed.')
 
     # Run a separate, real DOS graphics library through the CPU and video ports.
     shutil.copyfile(exe.parent.parent / 'qbx' / 'QBX.EXE', folder / 'QBX.EXE')

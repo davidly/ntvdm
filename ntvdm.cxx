@@ -350,11 +350,11 @@ static system_clock::time_point g_wallAtStart;      // wall-clock time at app st
 // emulated clock rate, so timer ticks and clock reads advance exactly as on real hardware no matter
 // how fast the host runs, and apps that wait on the timer take the same number of cycles every run.
 
-static uint64_t ElapsedNanoseconds()
+static uint64_t ElapsedNanoseconds( uint64_t inSlice = 0 )
 {
     if ( g_virtualClockHz )
-        return ( g_totalCycles / g_virtualClockHz ) * 1000000000ULL +
-               ( ( g_totalCycles % g_virtualClockHz ) * 1000000000ULL ) / g_virtualClockHz;
+        return ( ( g_totalCycles + inSlice ) / g_virtualClockHz ) * 1000000000ULL +
+               ( ( ( g_totalCycles + inSlice ) % g_virtualClockHz ) * 1000000000ULL ) / g_virtualClockHz;
 
     return duration_cast<std::chrono::nanoseconds>( high_resolution_clock::now() - g_tAppStart ).count();
 } //ElapsedNanoseconds
@@ -3494,7 +3494,12 @@ void i8086_hard_exit( const char * pcerror )
 uint8_t i8086_invoke_in_byte( uint16_t port )
 {
 #ifdef NTVDM_PC
-    if ( port == 0x3da ) vga.attrData = false;
+    // A virtual-time polling loop can cross a complete sync pulse within
+    // one emulate() call. Include the cycles already spent in this slice.
+    if ( port == 0x3da || ( port == 0x3ba && !( vga.misc & 1 ) ) )
+        return vga.status( ElapsedNanoseconds( cpu.slice_cycles() ), g_forceCGA );
+    if ( port == 0x3d4 || port == 0x3d5 ) return vga.in( port );
+    if ( ( port == 0x3b4 || port == 0x3b5 ) && !( vga.misc & 1 ) ) return vga.in( port + 0x20 );
     if ( port >= 0x3c0 && port <= 0x3cf ) return vga.in( port );
 #endif
     static uint8_t port40 = 0;
@@ -3518,10 +3523,6 @@ uint8_t i8086_invoke_in_byte( uint16_t port )
     }
     else if ( 0x3d5 == port )
     {
-#ifdef NTVDM_PC
-        if ( vga.index < 18 )
-            return vga.crtc[vga.index];
-#endif
         return 0;
     }
     else if ( 0x20 == port ) // pic1 int request register
@@ -3580,6 +3581,13 @@ uint8_t i8086_invoke_in_byte( uint16_t port )
 
 uint16_t i8086_invoke_in_word( uint16_t port )
 {
+#ifdef NTVDM_PC
+    if ( port == 0x3d4 || port == 0x3c4 || port == 0x3ce || port == 0x3b4 )
+    {
+        uint8_t low = i8086_invoke_in_byte( port );
+        return low | ( i8086_invoke_in_byte( port + 1 ) << 8 );
+    }
+#endif
     tracer.Trace( "invoke_in_word port %#x\n", port );
     return 0;
 } //i8086_invoke_in_word
@@ -3596,6 +3604,7 @@ void i8086_invoke_out_byte( uint16_t port, uint8_t val )
         if ( !g_mute && oldTone != g_pit.tone() )
             pc::tone( g_pit.tone() );
     }
+    if ( ( port == 0x3b4 || port == 0x3b5 ) && !( vga.misc & 1 ) ) port += 0x20;
     vga.out( port, val );
 #endif
     if ( 0x20 == port && 0x20 == val ) // End Of Interrupt to 8259A PIC. Enable subsequent interrupts
@@ -3619,6 +3628,7 @@ void i8086_invoke_out_word( uint16_t port, uint16_t val )
 {
     tracer.Trace( "invoke_out_word port %#x, val %#x\n", port, val );
 #ifdef NTVDM_PC
+    if ( port == 0x3b4 && !( vga.misc & 1 ) ) port += 0x20;
     if ( port == 0x3d4 || port == 0x3d8 || port == 0x3c4 || port == 0x3ce )
     {
         vga.out( port, (uint8_t) val );
@@ -7259,13 +7269,23 @@ void handle_int_21( uint8_t c )
                 if ( cur < size )
                 {
                     uint32_t toRead = get_min( (uint32_t) len, size - cur );
+#ifdef NTVDM_PC
+                    // Stage file transfers through the bus so unmapped writes
+                    // cannot overwrite the text buffer behind a VGA window.
+                    uint8_t * dest = p;
+                    vector<uint8_t> transfer;
+                    if ( vga.enhanced() && p < memory + 0xc0000 && p + toRead > memory + 0xa0000 )
+                    {
+                        transfer.resize( toRead );
+                        p = transfer.data();
+                    }
+#endif
                     memset( p, 0, toRead );
                     tracer.Trace( "  attempting to read %u == %04x bytes \n", toRead, toRead );
                     size_t numRead = fread( p, 1, toRead, fp );
 #ifdef NTVDM_PC
-                    // DOS programs can load a bitmap directly into A000.
-                    if ( vga.enhanced() && p < memory + 0xb0000 && p + numRead > memory + 0xa0000 )
-                        for ( size_t i = 0; i < numRead; ++i ) cpu.write_byte( p + i, p[i] );
+                    if ( p != dest )
+                        for ( size_t i = 0; i < numRead; ++i ) cpu.write_byte( dest + i, p[i] );
 #endif
                     if ( numRead )
                     {
@@ -7419,8 +7439,13 @@ void handle_int_21( uint8_t c )
 
                 fseek( fp, 0, SEEK_CUR );
 #ifdef NTVDM_PC
-                if ( vga.enhanced() && p < memory + 0xb0000 && p + len > memory + 0xa0000 )
-                    for ( size_t i = 0; i < len; ++i ) p[i] = cpu.read_byte( p + i );
+                vector<uint8_t> transfer;
+                if ( len && vga.enhanced() && p < memory + 0xc0000 && p + len > memory + 0xa0000 )
+                {
+                    transfer.resize( len );
+                    for ( size_t i = 0; i < len; ++i ) transfer[i] = cpu.read_byte( p + i );
+                    p = transfer.data();
+                }
 #endif
                 size_t numWritten = fwrite( p, len, 1, fp );
                 if ( numWritten || ( 0 == len ) )
@@ -8685,7 +8710,7 @@ static bool g_mouseInCallback = false;
 static void MouseInterrupt()
 {
     pc::Mouse & m = pc::pointer;
-    m.mode( vga.graphics(), vga.columns(), GetScreenRows(), vga.height() );
+    m.mode( vga.graphics(), vga.columns(), GetScreenRows(), vga.scanHeight() );
     uint16_t fn = cpu.get_ax(), bx = cpu.get_bx(), cx = cpu.get_cx(), dx = cpu.get_dx();
     switch ( fn )
     {
