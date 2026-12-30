@@ -39,6 +39,17 @@ Use `-cga` for programs that detect the graphics adapter. It suppresses EGA/VGA 
 
 The emulator handles standard CGA display modes and colors. Composite artifact colors, precise retrace timing, custom CRTC timings, EGA/VGA graphics, and DOS mouse input are unsupported.
 
+## PC speaker
+
+Sound is on by default. Use `-mute` to run silently. The GUI opens an SDL2 audio device when the first tone or bell is requested. If audio is unavailable, the DOS program continues to run.
+
+Try the [GW-BASIC speaker test](../gwbasic/SPEAKER.BAS) from the `gwbasic` directory. It plays 440 Hz and 880 Hz using `SOUND` and `PLAY`.
+
+* Windows — `..\pc\pc.exe -r:. GWBASIC.EXE SPEAKER.BAS`
+* Linux and macOS — `../pc/pc -u -r:. GWBASIC.EXE SPEAKER.BAS`
+
+The GUI supports BIOS and DOS bells and square-wave tones from timer channel 2, including Turbo Pascal’s `Sound` and `NoSound`. It also handles the faster channel 0 interrupts used by BASIC. Programs that time sounds with CPU loops may need `-s:4770000`. Audio plays in real time, so accelerated virtual time (`-x`) can shorten or skip tones. Direct speaker-bit sample playback and sound cards are unsupported.
+
 ## Linux, WSLg and macOS
 
 On Ubuntu install the build tools with `sudo apt install build-essential pkg-config libsdl2-dev curl libdigest-sha-perl`. On a Mac with Xcode command line tools, run `brew install pkg-config sdl2`.
@@ -75,3 +86,5 @@ Run `./pc/smoke.sh` on Linux or macOS, or `powershell -NoProfile -ExecutionPolic
 The temporary test build switches fullscreen on and off, ignores an F11 repeat, and hides and restores the keyboard. The DOS program in `smoke.hex` checks its argument, BIOS F10 and Shift+K input, and the corresponding press and release scan codes on port 60h. It exits with code 75 on success.
 
 The smoke build also checks CGA scanlines and palette changes before the CRT effects. After building the regular GUI, run `python3 pc/test_cga.py` (Windows `python pc\test_cga.py`) to check BIOS services, direct video memory, text pages and mode switches using SDL’s dummy driver.
+
+Run `python3 pc/test_speaker.py` (Windows `python pc\test_speaker.py`) to measure pitch, check speaker gating, and exercise the bell, GW-BASIC and mute paths. The test uses SDL's disk audio driver in a temporary directory. SDL logs the file output as a critical message even on success. The missing-device test deliberately prints an audio warning.

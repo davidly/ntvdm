@@ -100,6 +100,9 @@
 #include "i8086.hxx"
 #ifdef NTVDM_PC
 #include "pc/host.hxx"
+#include "pc/pit.hxx"
+static PIT g_pit;
+static bool g_mute = false;
 static CGA g_cga;
 static bool g_forceCGA = false;
 #endif
@@ -694,6 +697,7 @@ static void usage( char const * perr )
     printf( "  -87              enable the 8087 math coprocessor\n" );
     printf( "  -b               load/run program as the boot sector at 07c0:0000\n" );
 #ifdef NTVDM_PC
+    printf( "  -mute            disable PC speaker output\n" );
     printf( "  -cga             report a CGA adapter to graphics programs\n" );
     printf( "  -C:rows          set the initial text mode (25, 43 or 50 rows)\n" );
     printf( "  F11 toggles fullscreen. F12 shows or hides the PC keyboard.\n" );
@@ -3558,6 +3562,9 @@ uint8_t i8086_invoke_in_byte( uint16_t port )
     }
     else if ( 0x61 == port ) // keyboard controller port
     {
+#ifdef NTVDM_PC
+        return g_pit.port61;
+#endif
     }
     else if ( 0x64 == port ) // keyboard controller read status
     {
@@ -3578,6 +3585,13 @@ void i8086_invoke_out_byte( uint16_t port, uint8_t val )
     tracer.Trace( "invoke_out_byte port %#x, val %#x\n", port, val );
 
 #ifdef NTVDM_PC
+    if ( 0x40 == port || 0x42 == port || 0x43 == port || 0x61 == port )
+    {
+        unsigned oldTone = g_pit.tone();
+        g_pit.out( port, val, ElapsedNanoseconds() );
+        if ( !g_mute && oldTone != g_pit.tone() )
+            pc::tone( g_pit.tone() );
+    }
     g_cga.out( port, val );
 #endif
     if ( 0x20 == port && 0x20 == val ) // End Of Interrupt to 8259A PIC. Enable subsequent interrupts
@@ -4359,6 +4373,11 @@ static bool CGAInterrupt( uint8_t function )
 void handle_int_10( uint8_t c )
 {
 #ifdef NTVDM_PC
+    if ( 0x0e == c && 7 == cpu.al() )
+    {
+        if ( !g_mute ) pc::bell();
+        return;
+    }
     if ( CGAInterrupt( c ) )
         return;
 #endif
@@ -5333,6 +5352,11 @@ void wait_for_kbd_to_al()
 void output_character( char ch )
 {
 #ifdef NTVDM_PC
+    if ( 7 == ch )
+    {
+        if ( !g_mute ) pc::bell();
+        return;
+    }
     if ( g_cga.graphics() )
         return CGACharacter( ch, g_cga.mask() );
 #endif
@@ -7191,6 +7215,13 @@ void handle_int_21( uint8_t c )
                         for ( uint16_t t = 0; t < cpu.get_cx(); t++ )
                         {
                             uint8_t ch = p[ t ];
+#ifdef NTVDM_PC
+                            if ( 7 == ch )
+                            {
+                                if ( !g_mute ) pc::bell();
+                                continue;
+                            }
+#endif
                             if ( 0x0a == ch ) // LF
                             {
                                 col = 0;
@@ -9793,6 +9824,8 @@ int main( int argc, char * argv[] )
                 else if ( 'x' == ca )
                     useVirtualClock = true;
 #ifdef NTVDM_PC
+                else if ( !strcmp( parg + 1, "mute" ) )
+                    g_mute = true;
                 else if ( !strcmp( parg + 1, "cga" ) )
                     g_forceCGA = true;
 #endif
@@ -10302,7 +10335,14 @@ int main( int argc, char * argv[] )
                 // If interrupt 8 (timer) or 0x1c (tick tock) are hooked by an app and 55 milliseconds have elapsed,
                 // invoke int 8, which by default then invokes int 1c.
 
-                if ( ( *pDailyTimer != dtLastInt8 ) && ( InterruptHookedByApp( 0x1c ) || InterruptHookedByApp( 8 ) ) )
+                bool timerDue = *pDailyTimer != dtLastInt8;
+#ifdef NTVDM_PC
+                // GW-BASIC programs channel 0 for faster sound interrupts.
+                // The BIOS time of day above still advances at 18.2 Hz.
+                if ( g_pit.customRate() )
+                    timerDue = g_pit.due( ElapsedNanoseconds() );
+#endif
+                if ( timerDue && ( InterruptHookedByApp( 0x1c ) || InterruptHookedByApp( 8 ) ) )
                 {
                     // on my machine this is invoked about every 72 million total_cycles if no throttle sleeping happened (tens of thousands if so)
 

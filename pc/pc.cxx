@@ -7,6 +7,7 @@
 #include "font.inc"
 #include "keyboard.hxx"
 #include "host.hxx"
+#include "pit.hxx"
 #ifdef PC_SMOKE
 #include "smoke.hxx"
 #endif
@@ -136,7 +137,87 @@ static void resize() {
     paint=dirty=true;
 }
 
+// One mono square wave. SDL owns the callback thread. Changes to the
+// oscillator from the CPU thread are protected by the device lock.
+class Speaker {
+    static constexpr int rate=48000;
+    SDL_AudioDeviceID device=0;
+    bool unavailable=false;
+    unsigned divisor=0,phase=0,bellSamples=0;
+    int level=0;
+
+    static void SDLCALL callback(void *data,Uint8 *buffer,int bytes) {
+        auto &s=*static_cast<Speaker *>(data);
+        auto samples=reinterpret_cast<Sint16 *>(buffer);
+        for (int i=0;i<bytes/2;++i) {
+            unsigned count=s.divisor;
+            if (s.bellSamples) {
+                --s.bellSamples;
+                count=1331; // BIOS bell, about 896 Hz
+            }
+            int target=0;
+            if (count && count*rate>2*PIT::hz) {
+                unsigned period=count*rate;
+                target=s.phase<period/2 ? 3000 : -3000;
+                s.phase+=PIT::hz;
+                if (s.phase>=period) s.phase-=period;
+            }
+            // Soften the square wave edges and decay to zero on release.
+            s.level=(3*s.level+target)/4;
+            samples[i]=Sint16(s.level);
+        }
+    }
+
+    bool open() {
+        if (device) return true;
+        if (unavailable) return false;
+        SDL_AudioSpec spec{};
+        spec.freq=rate;
+        spec.format=AUDIO_S16SYS;
+        spec.channels=1;
+        spec.samples=256;
+        spec.callback=callback;
+        spec.userdata=this;
+        if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+            device=SDL_OpenAudioDevice(nullptr,0,&spec,nullptr,0);
+        if (!device) {
+            fprintf(stderr,"PC speaker unavailable: %s\n",SDL_GetError());
+            unavailable=true;
+            return false;
+        }
+        SDL_PauseAudioDevice(device,0);
+        return true;
+    }
+public:
+    void set(unsigned count,bool bell) {
+        if ((!device && !bell && !count) || !open()) return;
+        SDL_LockAudioDevice(device);
+        if (bell) bellSamples=rate/10;
+        else divisor=count;
+        phase=0;
+        SDL_UnlockAudioDevice(device);
+    }
+    void close() {
+        if (!device) return;
+        // A DOS program can print BEL immediately before terminating.
+        Uint32 start=SDL_GetTicks();
+        while (SDL_GetTicks()-start<150) {
+            SDL_LockAudioDevice(device);
+            bool pending=bellSamples!=0;
+            SDL_UnlockAudioDevice(device);
+            if (!pending) break;
+            SDL_Delay(5);
+        }
+        SDL_CloseAudioDevice(device);
+    }
+};
+
+static Speaker speaker;
+void tone(unsigned divisor) { speaker.set(divisor,false); }
+void bell() { speaker.set(0,true); }
+
 void close() {
+    speaker.close();
     SDL_DestroyTexture(board);
     SDL_DestroyTexture(monitor);
     SDL_DestroyRenderer(renderer);

@@ -6,6 +6,8 @@ namespace pc {
     bool open();
     void close();
     bool poll();
+    void tone(unsigned divisor);
+    void bell();
     bool ready();
     bool next(TerminalKey &event);
     bool frameDue();
