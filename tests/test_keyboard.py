@@ -1,4 +1,4 @@
-"""Drive DOS keyboard calls through a real PTY or a private Windows console."""
+"""Drive DOS keyboard calls through redirected stdin, a PTY or a private Windows console."""
 import os
 from pathlib import Path
 import subprocess
@@ -30,6 +30,19 @@ def raw(scan):
 
 def guest(steps):
     return READY + b''.join(check + READY for _, check in steps) + EXIT
+
+
+class RedirectedTests(unittest.TestCase):
+    def test_high_bytes(self):
+        # Exercise direct input, CR lookahead and a final byte just before EOF.
+        data = b'\xffA\r\xff\xc1B\r\n\r\xff'
+        checks = (key(0, 255) + key(30, 65) + key(28, 13) + key(0, 255) +
+                  key(0, 193) + key(48, 66) + key(28, 13) + key(28, 13) + key(0, 255))
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'KEYS.COM').write_bytes(checks + EXIT)
+            result = subprocess.run([str(EMU), '-r:.', '-c', 'KEYS.COM'], cwd=folder,
+                                    input=data, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
 
 @unittest.skipIf(WINDOWS, 'PTY input')

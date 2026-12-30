@@ -14,7 +14,7 @@ static bool s_convert_redirected_LF_to_CR = false;
 // to actually consume a byte at the fd level to know if one's really
 // there, so it's cached here for redirected_getch() to return next.
 static bool s_kbhitPeekAvailable = false;
-static char s_kbhitPeekByte = 0;
+static unsigned char s_kbhitPeekByte = 0; // Keep 0xff distinct from EOF.
 
 // That cache isn't locked, so only one thread may read redirected input: if two
 // threads each read a byte into it at once, one byte is lost. ntvdm keeps its
@@ -688,10 +688,8 @@ class ConsoleConfiguration
                 if ( s_kbhitPeekAvailable )
                     return true;
 
-                char data;
-                if ( 1 == read( 0, &data, 1 ) )
+                if ( 1 == read( 0, &s_kbhitPeekByte, 1 ) )
                 {
-                    s_kbhitPeekByte = data;
                     s_kbhitPeekAvailable = true;
                     return true;
                 }
@@ -723,51 +721,28 @@ class ConsoleConfiguration
         {
             assert( !isatty( fileno( stdin ) ) );
             assert_single_redirected_reader();
-            static bool look_ahead_available = false;
-            static char look_ahead = 0;
-
-            if ( look_ahead_available )
-            {
-                look_ahead_available = false;
-                return look_ahead;
-            }
-
-            char data;
-            int got_byte;
+            unsigned char data;
             if ( s_kbhitPeekAvailable )
             {
-                // portable_kbhit() already consumed this byte from the fd
-                // to answer a readiness check; return that exact byte
-                // instead of doing a second, separate read() here.
-                s_kbhitPeekAvailable = false;
                 data = s_kbhitPeekByte;
-                got_byte = 1;
+                s_kbhitPeekAvailable = false;
             }
-            else
-                got_byte = ( 1 == read( 0, &data, 1 ) );
+            else if ( 1 != read( 0, &data, 1 ) )
+                return EOF;
 
-            if ( got_byte )
+            // Share lookahead with portable_kbhit() so it sees a byte after
+            // a bare CR even if that byte is the last one in the stream.
+            if ( 13 == data && 1 == read( 0, &s_kbhitPeekByte, 1 ) )
             {
-                // for files with CR/LF, skip the CR and turn the LF into a CR
-                // for files with LF, turn the LF into a CR
-
-                if ( ( 13 == data ) && ( !feof( stdin ) ) )
-                {
-                    if ( 0 == read( 0, &look_ahead, 1 ) ) // make gcc not complain by checking return code
-                        look_ahead = 13;
-
-                    if ( 10 == look_ahead )
-                        data = 10;
-                    else
-                        look_ahead_available = true;
-                }
-
-                if ( s_convert_redirected_LF_to_CR && ( 10 == data ) )
-                    data = 13;
-
-                return data;
+                if ( 10 == s_kbhitPeekByte )
+                    data = 10;
+                else
+                    s_kbhitPeekAvailable = true;
             }
-            return EOF;
+
+            if ( s_convert_redirected_LF_to_CR && 10 == data )
+                data = 13;
+            return data;
         } //redirected_getch()
 
 #ifdef _WIN32

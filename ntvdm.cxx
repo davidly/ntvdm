@@ -2864,7 +2864,7 @@ void InjectKeystrokes()
         int result = ConsoleConfiguration::portable_getch();
         if ( EOF != result )
         {
-            char ch = 0x7f & result;
+            uint8_t ch = (uint8_t) result;
             tracer.Trace( "  adding redirected character %02x to keyboard buffer\n", ch );
             kbd_buf.Add( ch, ch < 128 ? ascii_to_scancode[ ch ] : 0 );
         }
