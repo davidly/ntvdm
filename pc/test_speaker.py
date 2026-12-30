@@ -1,6 +1,7 @@
 """Check actual SDL mono output without opening the user's audio device."""
 from array import array
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,9 +18,23 @@ def run(folder, *args, driver='disk'):
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER=driver,
                SDL_DISKAUDIOFILE=raw.name)
     flags = [] if os.name == 'nt' else ['-u']
-    subprocess.run([str(app), '-r:.', *flags, *args], cwd=folder, env=env,
-                   timeout=8, check=True, stdout=subprocess.PIPE)
-    return array('h', raw.read_bytes()) if raw.exists() else array('h')
+    result = subprocess.run([str(app), '-r:.', *flags, *args], cwd=folder, env=env,
+                   timeout=8, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if not raw.exists():
+        return array('h')
+    samples = array('h', raw.read_bytes())
+    # SDL can convert the mono callback to stereo for the disk device.
+    # Count frames, not interleaved channel samples, when measuring pitch.
+    spec = re.search(rb'channels=(\d+) freq=(\d+)', result.stderr)
+    if spec:
+        channels, frequency = map(int, spec.groups())
+        if frequency != rate or channels not in (1, 2):
+            raise SystemExit(f'Unexpected SDL disk format: {spec.group()}')
+        if channels == 2:
+            if samples[::2] != samples[1::2]:
+                raise SystemExit('Stereo channels differ for mono PC speaker output')
+            samples = samples[::2]
+    return samples
 
 
 def check_tone(samples, expected, minimum=0.04):
