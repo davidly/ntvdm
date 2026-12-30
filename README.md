@@ -256,7 +256,17 @@ The emulator has been compiled and tested on the following platforms:
 
 ### Windows
 
-Build with m.bat or mr.bat for debug and release versions on Windows. Or build with g++ instead by using mg.bat or mgr.bat.
+| Compiler | Debug | Release | Output |
+| --- | --- | --- | --- |
+| MSVC | `m.bat` | `mr.bat` | `ntvdm.exe` |
+| Clang | `mclang.bat` | `mclangr.bat` | `ntvdm.exe` |
+| g++ | `mg.bat` | `mgr.bat` | `ntvdmg.exe` |
+
+Run the Clang scripts from a regular command prompt. They look for `clang++.exe`
+on `PATH`, in standard LLVM installation folders, then in Visual Studio.
+For standalone LLVM targeting MSVC, install the Visual C++ build tools and
+Windows SDK for the headers, libraries and linker. Both scripts write
+`ntvdm.exe` in the repository root. The debug build also produces `ntvdm.pdb`.
 
 G++ versions are 20% faster than Microsoft C++ versions.
 

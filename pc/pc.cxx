@@ -1,5 +1,9 @@
 // SDL2 host for the in-process DOS machine.
 #define SDL_MAIN_HANDLED
+#if defined(_MSC_VER) && defined(__clang__) && __clang_major__ >= 22
+// Load Clang's built-in _m_prefetch before SDL2 can define its fallback.
+#include <intrin.h>
+#endif
 #include <SDL.h>
 #include <deque>
 #include <set>

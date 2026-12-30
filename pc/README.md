@@ -148,7 +148,9 @@ Start the app in the directory containing your DOS files. For example, if the re
 
 ## Windows
 
-With Visual Studio C++ tools and the Windows SDK installed, run `pc\m.bat` from the repository root. The script downloads and verifies the SDL2 development package on first use and copies `SDL2.dll` beside `pc.exe`. To use an existing Visual C++ SDL2 SDK, set `SDL2_DIR` to its directory containing `include` and `lib`.
+With Visual Studio C++ tools and the Windows SDK installed, run `pc\m.bat` for MSVC or `pc\mclang.bat` for Clang from the repository root. The Clang build finds `clang++.exe` on `PATH`, in standard LLVM folders or in Visual Studio.
+
+Both scripts download and verify the SDL2 development package on first use and copy `SDL2.dll` beside `pc\pc.exe`. To use an existing Visual C++ SDL2 SDK, set `SDL2_DIR` to its directory containing `include` and `lib`.
 
 From your DOS program directory, run
 
