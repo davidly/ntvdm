@@ -24,7 +24,7 @@ static Keyboard keyboard;
 static std::deque<TerminalKey> input;
 static std::set<SDL_Keycode> held,latched;
 static SDL_Keycode clicked;
-static Uint32 repeatAt,lastPoll,lastFrame;
+static Uint32 repeatAt,lastPoll,lastFrame,lastPresent;
 static bool caps,num,scroll;
 
 static int kittyKey(SDL_Keycode k) {
@@ -256,12 +256,46 @@ bool open() {
     return true;
 }
 
+// Windows accelerates relative PS/2 motion independently of the host.
+// Once captured, SDL must keep reporting deltas beyond the CRT edges.
+static bool captured=false, released=false;
+static int remainderX=0,remainderY=0;
+
+static void capturePointer(bool enable) {
+    if (captured==enable) return;
+#ifndef PC_SMOKE
+    // The headless test driver supplies synthetic relative events itself.
+    if (SDL_SetRelativeMouseMode(enable ? SDL_TRUE : SDL_FALSE)) {
+        fprintf(stderr,"Relative mouse: %s\n",SDL_GetError());
+        return;
+    }
+#endif
+    captured=enable;
+    released=!enable;
+    SDL_SetWindowTitle(window,enable ? "IBM PC - Ctrl+F12 releases mouse" : "IBM PC");
+    remainderX=remainderY=0;
+    if (!enable) {
+        for (int i=0;i<3;++i) pointer.button(i,false);
+        pointer.leave();
+    }
+}
+
+static void relativeMotion(int dx,int dy) {
+    // Preserve fractional mickeys when scaling slow movements.
+    remainderX+=dx*640;
+    remainderY-=dy*pointer.height;
+    int x=remainderX/CRT::width, y=remainderY/CRT::height;
+    remainderX%=CRT::width;
+    remainderY%=CRT::height;
+    if (x || y) pointer.ps2.send(x,y,pointer.buttons);
+}
+
 static void trackPointer(int x,int y) {
     int u,v;
     if (CRT::locate(x,y,pointer.height,u,v)) {
         if (!pointer.inside) pointer.dirty=true;
         pointer.inside=true;
-        pointer.move(u,v);
+        if (!released) pointer.move(u,v);
     } else pointer.leave();
 }
 
@@ -270,11 +304,12 @@ static void mouseButton(const SDL_MouseButtonEvent &event) {
               event.button==SDL_BUTTON_MIDDLE ? 2 : -1;
     if (index<0) return;
     bool press=event.type==SDL_MOUSEBUTTONDOWN;
-    trackPointer(event.x,event.y);
+    if (!captured) trackPointer(event.x,event.y);
     if (!press) {
         pointer.button(index,false); // release even after dragging off the CRT
         if (index==0 && clicked) releaseMouse();
-    } else if (pointer.inside) {
+    } else if (captured || pointer.inside) {
+        if (pointer.ps2.enabled) capturePointer(true);
         pointer.button(index,true);
     } else if (index==0 && visible) {
         mouse(keyboard.hit(event.x,event.y));
@@ -285,6 +320,10 @@ bool poll() {
     Uint32 now=SDL_GetTicks();
     if (now-lastPoll<4) return true;
     lastPoll=now;
+    if (!pointer.ps2.enabled) {
+        capturePointer(false);
+        released=false;
+    }
     SDL_Event e;
 #ifdef PC_SMOKE
     while (smokePoll(window,&e)) {
@@ -296,6 +335,7 @@ bool poll() {
             paint=true;
             if (e.window.event==SDL_WINDOWEVENT_LEAVE) pointer.leave();
             if (e.window.event==SDL_WINDOWEVENT_FOCUS_LOST) {
+                capturePointer(false);
                 releaseMouse();
                 pointer.leave();
                 for (int i=0;i<3;++i) pointer.button(i,false);
@@ -311,6 +351,10 @@ bool poll() {
             if (k==SDLK_F11 || k==SDLK_F12) {
                 if (!press || e.key.repeat) continue;
                 if (k==SDLK_F12) {
+                    if (pointer.ps2.enabled && (e.key.keysym.mod&KMOD_CTRL)) {
+                        capturePointer(false);
+                        continue;
+                    }
                     releaseMouse();
                     visible=!visible;
                     resize();
@@ -333,7 +377,8 @@ bool poll() {
                 send(k,true,e.key.repeat);
             } else if (held.erase(k) && !down(k)) send(k,false);
         } else if (e.type==SDL_MOUSEMOTION) {
-            trackPointer(e.motion.x,e.motion.y);
+            if (captured) relativeMotion(e.motion.xrel,e.motion.yrel);
+            else trackPointer(e.motion.x,e.motion.y);
         } else if (e.type==SDL_MOUSEBUTTONDOWN || e.type==SDL_MOUSEBUTTONUP) {
             uint16_t before=pointer.buttons;
             mouseButton(e.button);
@@ -342,8 +387,9 @@ bool poll() {
         }
     }
     static bool hidden=false;
-    if (hidden!=pointer.visible()) {
-        hidden=pointer.visible();
+    bool hideHost=pointer.visible() || (pointer.inside && pointer.ps2.enabled && !released);
+    if (hidden!=hideHost) {
+        hidden=hideHost;
         SDL_ShowCursor(hidden ? SDL_DISABLE : SDL_ENABLE);
     }
     if (clicked && clicked!=SDLK_CAPSLOCK && clicked!=SDLK_NUMLOCKCLEAR &&
@@ -354,7 +400,17 @@ bool poll() {
     return true;
 }
 
-bool frameDue() { return SDL_GetTicks()-lastFrame>=16; }
+// Drawing the CRT and presenting it run on the CPU emulation thread.
+// If a frame overruns, let DOS run before another dirty frame can start.
+static constexpr bool canDraw(Uint32 now,Uint32 start,Uint32 presented) {
+    return now-start>=16 && now-presented>=4;
+}
+
+static_assert(!canDraw(15,0,9) && canDraw(16,0,9), "normal refresh interval");
+static_assert(!canDraw(21,0,20) && canDraw(24,0,20), "DOS time after a slow frame");
+static_assert(canDraw(2,0xfffffff0u,0xfffffffeu), "SDL tick wraparound");
+
+bool frameDue() { return canDraw(SDL_GetTicks(),lastFrame,lastPresent); }
 
 const uint8_t *rom() { return font; }
 
@@ -409,6 +465,7 @@ void display(VGA &adapter,const uint8_t *video,int rows,int cursor) {
     SDL_RenderCopy(renderer,monitor,nullptr,&top);
     if (visible) SDL_RenderCopy(renderer,board,nullptr,&bottom);
     SDL_RenderPresent(renderer);
+    lastPresent=SDL_GetTicks();
     paint=false;
 }
 }

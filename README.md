@@ -19,7 +19,8 @@ The emulator will work with applications that hook interrupts via the DOS
 mechanism or by directly writing to memory. This includes support for int9
 and int0x1c in applications like Microsoft QuickBasic and the Brief Editor.  
 The command-line emulator remains text-only and has no SDL dependency.
-Only the GUI provides a DOS mouse driver.
+Only the GUI provides a DOS mouse driver. It can also run
+[Windows 3.0 in real mode](pc/README.md#windows-30-in-real-mode) with the CGA driver.
 
 It also includes a disassembler that is used when tracing program execution
 which is useful when debugging why apps don't work properly.

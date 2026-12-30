@@ -114,12 +114,28 @@ static bool smokeRaster() {
 static bool mousePoll(SDL_Event *out) {
     static unsigned step=0;
     static Uint32 start=SDL_GetTicks();
-    if (!pc::pointer.handler.mask || step>=10 || SDL_GetTicks()-start<80) return false;
+    if ((!pc::pointer.handler.mask && !pc::pointer.ps2.enabled) || step>=10 || SDL_GetTicks()-start<80) return false;
     *out={};
+    static bool released=false;
+    if (step==8 && pc::pointer.ps2.enabled && !released) {
+        // Leave captured mode before clicking the on-screen keyboard.
+        released=true;
+        out->type=SDL_KEYDOWN;
+        out->key.keysym.sym=SDLK_F12;
+        out->key.keysym.mod=KMOD_CTRL;
+        return true;
+    }
     if (step==0 || step==7) {
         out->type=SDL_MOUSEMOTION;
         out->motion.x=936;
         out->motion.y=366;
+        if (step==7 && pc::pointer.ps2.enabled) {
+            // Absolute coordinates stay at the center during capture.
+            out->motion.x=640;
+            out->motion.y=480;
+            out->motion.xrel=330;
+            out->motion.yrel=-130;
+        }
     } else {
         static const Uint8 buttons[]={SDL_BUTTON_LEFT,SDL_BUTTON_RIGHT,SDL_BUTTON_MIDDLE,SDL_BUTTON_LEFT};
         unsigned transition=step<7 ? step-1 : step-2;

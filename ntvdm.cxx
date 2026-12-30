@@ -1515,7 +1515,7 @@ static void trace_all_allocations()
     }
 } //trace_all_allocations
 
-size_t FindAllocationEntry( uint16_t segment )
+size_t FindAllocationEntry( uint16_t segment, bool reportMissing = true )
 {
     for ( size_t i = 0; i < g_allocEntries.size(); i++ )
     {
@@ -1526,6 +1526,7 @@ size_t FindAllocationEntry( uint16_t segment )
         }
     }
 
+    if ( !reportMissing ) return (size_t) -1;
     tracer.Trace( "  ERROR: could not find alloc entry for segment %04x\n", segment );
     trace_all_allocations();
     return (size_t) -1;
@@ -1701,7 +1702,7 @@ uint16_t AllocateMemory( uint16_t request_paragraphs, uint16_t & largest_block )
             if ( largestGap > largest_block )
                 largest_block = largestGap;
 
-            largest_block--; // don't include the MCB
+            if ( largest_block ) largest_block--; // exclude the MCB without wrapping an empty arena
 
             tracer.Trace( "  ERROR: unable to allocate %02x paragraphs. returning that %02x paragraphs are free\n", request_paragraphs, largest_block );
             return 0;
@@ -5217,6 +5218,8 @@ void HandleAppExit()
 #ifdef NTVDM_PC
     if ( pc::pointer.handler.owner == g_currentPSP )
         pc::pointer.install( {} );
+    if ( pc::pointer.ps2.handler.owner == g_currentPSP )
+        pc::pointer.ps2 = {};
 #endif
     CloseProcessFiles( g_currentPSP );
 
@@ -5238,7 +5241,11 @@ void HandleAppExit()
     tracer.Trace( "  app exit code: %d\n", g_appTerminationReturnCode );
     uint16_t pspToDelete = g_currentPSP;
     tracer.Trace( "  app exiting, segment %04x, psp: %p, environment segment %04x\n", g_currentPSP, psp, (uint16_t) psp->segEnvironment );
-    FreeMemory( psp->segEnvironment );
+    // Windows creates PSPs inside its own arena. Only an EXEC-loaded
+    // process has a separate allocation and our saved parent registers.
+    bool separateBlock = FindAllocationEntry( pspToDelete, false ) != (size_t) -1;
+    if ( separateBlock && psp->segEnvironment )
+        FreeMemory( psp->segEnvironment );
 
     if ( psp && ( g_currentPSP != g_mainPSP ) )
     {
@@ -5250,18 +5257,21 @@ void HandleAppExit()
         g_currentPSP = psp->segParent;
         cpu.set_cs( ( psp->int22TerminateAddress >> 16 ) & 0xffff );
         cpu.set_ip( psp->int22TerminateAddress & 0xffff );
-        cpu.set_ss( psp->parentSS ); // not DOS standard, but workaround for apps like QCL.exe Quick C v 1.0 that doesn't restore the stack
-        cpu.set_sp( psp->parentSP ); // ""
+        if ( separateBlock )
+        {
+            cpu.set_ss( psp->parentSS ); // not DOS standard, but workaround for apps like QCL.exe Quick C v 1.0 that doesn't restore the stack
+            cpu.set_sp( psp->parentSP ); // ""
 
-        cpu.set_ax( psp->parentAX );
-        cpu.set_bx( psp->parentBX );
-        cpu.set_cx( psp->parentCX );
-        cpu.set_dx( psp->parentDX );
-        cpu.set_di( psp->parentDI );
-        cpu.set_si( psp->parentSI );
-        cpu.set_es( psp->parentES );
-        cpu.set_ds( psp->parentDS );
-        cpu.set_bp( psp->parentBP );
+            cpu.set_ax( psp->parentAX );
+            cpu.set_bx( psp->parentBX );
+            cpu.set_cx( psp->parentCX );
+            cpu.set_dx( psp->parentDX );
+            cpu.set_di( psp->parentDI );
+            cpu.set_si( psp->parentSI );
+            cpu.set_es( psp->parentES );
+            cpu.set_ds( psp->parentDS );
+            cpu.set_bp( psp->parentBP );
+        }
         tracer.Trace( "  returning from nested app to return address %04x:%04x\n", cpu.get_cs(), cpu.get_ip() );
     }
     else
@@ -5271,7 +5281,7 @@ void HandleAppExit()
         g_haltExecution = true;
     }
 
-    FreeMemory( pspToDelete );
+    if ( separateBlock ) FreeMemory( pspToDelete );
 
     // free any allocations made by the app not already freed
 
@@ -7729,6 +7739,9 @@ void handle_int_21( uint8_t c )
                     cpu.set_dx( 1 ); // clear bit 0x1000 to show it's local and set bit 0 to show media is not removable
                     break;
                 }
+                case 0x0e: // get logical drive map. No drive letters share a physical device.
+                    cpu.set_al( 0 );
+                    break;
                 default:
                 {
                     tracer.Trace( "unhandled IOCTL subfunction %#x\n", cpu.al() );
@@ -8704,7 +8717,66 @@ void TrackInterruptsCalled( uint8_t interrupt_num, uint8_t ah, bool ah_used )
 } //TrackInterruptsCalled
 
 #ifdef NTVDM_PC
-static uint16_t g_mouseReturnIP;
+// INT 15h/C2h supplies relative packets to drivers that take over from
+// the DOS mouse driver, including Windows 3.0 in real mode.
+static void PointingDeviceBIOS()
+{
+    auto & device = pc::pointer.ps2;
+    uint8_t error = 0;
+    switch ( cpu.al() )
+    {
+        case 0: // disable/enable
+            if ( cpu.bh() > 1 ) error = 1;
+            else if ( cpu.bh() && !device.installed() ) error = 5;
+            else
+            {
+                device.enabled = cpu.bh() != 0;
+                device.packets.clear();
+                pc::pointer.pending.clear();
+            }
+            break;
+        case 1: // reset
+            device.enabled = false;
+            device.packets.clear();
+            device.rate = 5;
+            device.resolution = 2;
+            cpu.set_bx( 0x00aa );
+            break;
+        case 2:
+            if ( cpu.bh() > 6 ) error = 2;
+            else device.rate = cpu.bh();
+            break;
+        case 3:
+            if ( cpu.bh() > 3 ) error = 2;
+            else device.resolution = cpu.bh();
+            break;
+        case 4: cpu.set_bh( 0 ); break; // standard PS/2 mouse
+        case 5:
+            if ( cpu.bh() != 3 ) error = 2;
+            else device = {};
+            break;
+        case 6:
+            if ( !cpu.bh() )
+            {
+                static const uint8_t rates[] = { 10, 20, 40, 60, 80, 100, 200 };
+                cpu.set_bl( ( device.enabled ? 32 : 0 ) | ( pc::pointer.buttons & 7 ) );
+                cpu.set_cl( device.resolution );
+                cpu.set_dl( rates[device.rate] );
+            }
+            else if ( cpu.bh() != 1 ) error = 1; // only linear scaling
+            break;
+        case 7:
+            device.handler = { 0, cpu.get_es(), cpu.get_bx(), g_currentPSP };
+            device.packets.clear();
+            if ( !device.installed() ) device.enabled = false;
+            break;
+        default: error = 1;
+    }
+    cpu.set_ah( error );
+    cpu.set_carry( error != 0 );
+}
+
+static uint16_t g_mouseReturnIP, g_biosMouseReturnIP, g_mouseIRQ;
 static bool g_mouseInCallback = false;
 
 static void MouseInterrupt()
@@ -8813,27 +8885,60 @@ static void MouseInterrupt()
 
 // A DOS mouse handler returns with RETF. Save the interrupted context on
 // the guest stack and have our low-memory stub restore it with IRET.
-static void DispatchMouseCallback()
+static void DispatchMouseCallback( bool bios = false )
 {
     pc::Mouse & m = pc::pointer;
-    pc::Mouse::Event e = m.pending.front();
-    m.pending.pop_front();
-    g_mouseInCallback = true;
-    cpu.push( cpu.get_flags() );
-    cpu.push( cpu.get_cs() );
-    cpu.push( cpu.get_ip() );
+    auto & device = m.ps2;
+    if ( !bios )
+    {
+        g_mouseInCallback = true;
+        cpu.push( cpu.get_flags() );
+        cpu.push( cpu.get_cs() );
+        cpu.push( cpu.get_ip() );
+        if ( device.enabled )
+        {
+            // Let a guest driver hook the Model 30 mouse IRQ and chain to
+            // our BIOS. Keep the whole IRQ non-reentrant until it returns.
+            device.current = device.packets.front();
+            device.packets.pop_front();
+            device.ready = true;
+            cpu.set_cs( InterruptRoutineSegment );
+            cpu.set_ip( g_mouseIRQ );
+            cpu.set_interrupt( false );
+            return;
+        }
+    }
     cpu.push( cpu.get_ax() ); cpu.push( cpu.get_bx() );
     cpu.push( cpu.get_cx() ); cpu.push( cpu.get_dx() );
     cpu.push( cpu.get_si() ); cpu.push( cpu.get_di() );
     cpu.push( cpu.get_bp() ); cpu.push( cpu.get_ds() ); cpu.push( cpu.get_es() );
-    cpu.push( InterruptRoutineSegment );
-    cpu.push( g_mouseReturnIP );
-    tracer.Trace( "mouse callback %04x:%04x event %02x buttons %u at %u,%u\n", m.handler.segment, m.handler.offset, e.flags, e.buttons, e.x, e.y );
-    cpu.set_ax( e.flags ); cpu.set_bx( e.buttons );
-    cpu.set_cx( e.x ); cpu.set_dx( e.y );
-    cpu.set_si( e.dx ); cpu.set_di( e.dy );
-    cpu.set_cs( m.handler.segment );
-    cpu.set_ip( m.handler.offset );
+    if ( bios )
+    {
+        auto packet = device.current;
+        device.ready = false;
+        // The BIOS pushes four words before the far call. The return
+        // stub discards them before restoring the interrupted registers.
+        cpu.push( packet.status );
+        cpu.push( packet.x );
+        cpu.push( packet.y );
+        cpu.push( 0 );
+        cpu.push( InterruptRoutineSegment );
+        cpu.push( g_biosMouseReturnIP );
+        cpu.set_cs( device.handler.segment );
+        cpu.set_ip( device.handler.offset );
+    }
+    else
+    {
+        pc::Mouse::Event e = m.pending.front();
+        m.pending.pop_front();
+        cpu.push( InterruptRoutineSegment );
+        cpu.push( g_mouseReturnIP ); // DOS callback return
+        cpu.set_ax( e.flags ); cpu.set_bx( e.buttons );
+        cpu.set_cx( e.x ); cpu.set_dx( e.y );
+        cpu.set_si( e.dx ); cpu.set_di( e.dy );
+        cpu.set_cs( m.handler.segment );
+        cpu.set_ip( m.handler.offset );
+    }
     cpu.set_flags( cpu.get_flags() & ~0x600 ); // clear direction and interrupt flags
 }
 #endif
@@ -8841,8 +8946,16 @@ static void DispatchMouseCallback()
 void i8086_invoke_syscall( uint8_t interrupt_num )
 {
 #ifdef NTVDM_PC
+    if ( 0x71 == interrupt_num )
+    {
+        auto & device = pc::pointer.ps2;
+        if ( device.enabled && device.ready )
+            DispatchMouseCallback( true );
+        return;
+    }
     if ( 0xfe == interrupt_num )
     {
+        pc::pointer.ps2.ready = false;
         g_mouseInCallback = false;
         return;
     }
@@ -8937,6 +9050,18 @@ void i8086_invoke_syscall( uint8_t interrupt_num )
     }
     else if ( 0x15 == interrupt_num )
     {
+#ifdef NTVDM_PC
+        if ( 0xc000 == cpu.get_ax() )
+        {
+            cpu.set_es( 0xf000 );
+            cpu.set_bx( 0xd100 );
+            cpu.set_ah( 0 );
+            cpu.set_carry( false );
+            return;
+        }
+        if ( 0xc2 == cpu.ah() )
+            return PointingDeviceBIOS();
+#endif
         // this interrupt is heavily overloaded. list.com thinks it's Topview, I think
 
         if ( ( 0x101a == cpu.get_ax() ) ||   // topview: switch to task's internal stack
@@ -9507,7 +9632,15 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
         uint16_t required_paragraphs = head.min_extra_paragraphs + image_paragraphs;
         tracer.Trace( "  required_paragraphs: %04x\n", required_paragraphs );
 
-        if ( 0xffff != head.max_extra_paragraphs )
+        // DOS /HIGH images request the largest block, leaving the PSP at
+        // the bottom and loading the image against the top of that block.
+        bool loadHigh = !head.min_extra_paragraphs && !head.max_extra_paragraphs;
+        if ( loadHigh )
+        {
+            if ( imageSize > ( 0xffff - 16 ) * 16u ) return 0;
+            required_paragraphs += 16; // PSP
+        }
+        else if ( 0xffff != head.max_extra_paragraphs )
         {
             uint32_t request = (uint32_t) head.max_extra_paragraphs + (uint32_t) head.min_extra_paragraphs + (uint32_t) image_paragraphs;
 
@@ -9543,7 +9676,7 @@ uint16_t LoadBinary( const char * acApp, const char * acAppArgs, uint8_t lenAppA
         tracer.Trace( "  looks like an MZ exe... size from blocks %u, bytes in last block %u\n",
                       ( (uint32_t) head.blocks_in_file ) * 512, (unsigned) (uint16_t) head.bytes_in_last_block );
 
-        const uint16_t CodeSegment = DataSegment + 16; //  data segment + 256 bytes (16 paragraphs) for the psp
+        const uint16_t CodeSegment = loadHigh ? cpu.mword( DataSegment, 2 ) - image_paragraphs : DataSegment + 16;
         uint8_t * pcode = cpu.flat_address8( CodeSegment, 0 );
         fseek( file.get(), codeStart, SEEK_SET );
         blocks_read = fread( pcode, imageSize, 1, file.get() );
@@ -10431,6 +10564,21 @@ int main( int argc, char * argv[] )
         }
 
 #ifdef NTVDM_PC
+        pVectors[0x71] = ( InterruptRoutineSegment << 16 ) | codeOffset;
+        const uint8_t biosIRQ[] = { 0xcd, i8086_interrupt_syscall, 0x71, 0xcf };
+        memcpy( pRoutines + codeOffset, biosIRQ, sizeof( biosIRQ ) );
+        codeOffset += sizeof( biosIRQ );
+        g_mouseIRQ = (uint16_t) codeOffset;
+        const uint8_t mouseIRQ[] = { 0xcd, 0x71, 0xcd, i8086_interrupt_syscall, 0xfe, 0xcf };
+        memcpy( pRoutines + codeOffset, mouseIRQ, sizeof( mouseIRQ ) );
+        codeOffset += sizeof( mouseIRQ );
+        g_biosMouseReturnIP = (uint16_t) codeOffset;
+        const uint8_t biosReturn[] = {
+            0x83, 0xc4, 8, // discard BIOS packet arguments
+            0x07, 0x1f, 0x5d, 0x5f, 0x5e, 0x5a, 0x59, 0x5b, 0x58, 0xcf // restore, iret to IRQ handler
+        };
+        memcpy( pRoutines + codeOffset, biosReturn, sizeof( biosReturn ) );
+        codeOffset += sizeof( biosReturn );
         g_mouseReturnIP = (uint16_t) codeOffset;
         const uint8_t mouseReturn[] = {
             0x07, 0x1f, 0x5d, 0x5f, 0x5e, 0x5a, 0x59, 0x5b, 0x58, // pop es, ds, bp, di, si, dx, cx, bx, ax
@@ -10439,6 +10587,9 @@ int main( int argc, char * argv[] )
         memcpy( pRoutines + codeOffset, mouseReturn, sizeof( mouseReturn ) );
         if ( g_forceCGA )
             SetVideoDisplayCombination( 2 );
+        // PS/2 Model 30 (8086) pointing-device BIOS configuration.
+        const uint8_t config[] = { 8, 0, 0xfa, 0, 1, 0, 0, 0, 0, 0 };
+        memcpy( cpu.flat_address8( 0xf000, 0xd100 ), config, sizeof( config ) );
         const uint8_t capabilities[16] = { 0x7f, 0xe0, 0x0f, 0, 0, 0, 0, 7, 1, 1 };
         memcpy( cpu.flat_address8( 0xf000, 0xd000 ), capabilities, sizeof( capabilities ) );
         // DOS graphics libraries also read the original PC font directly.
@@ -10609,7 +10760,7 @@ int main( int argc, char * argv[] )
             if ( cpu.get_interrupt() && !cpu.get_trap() )
             {
 #ifdef NTVDM_PC
-                if ( !pc::pointer.pending.empty() && !g_mouseInCallback )
+                if ( !g_mouseInCallback && pc::pointer.callbackReady() )
                 {
                     DispatchMouseCallback();
                     continue;

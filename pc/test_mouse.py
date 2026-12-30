@@ -1,4 +1,4 @@
-"""Build the SDL test host and exercise INT 33h with a tiny DOS guest."""
+"""Build the SDL test host and exercise INT 33h and the PS/2 BIOS with a tiny DOS guest."""
 from pathlib import Path
 import os
 import subprocess
@@ -77,6 +77,28 @@ def guest(mode, row, dy):
     return code, checks
 
 
+def bios_guest():
+    # Install a three-byte mouse handler and wait for the same SDL sequence.
+    code = bytearray.fromhex(
+        '0e 07 31 c0 a3 00 07 a3 02 07 bd 34 12 '
+        'b8 05 c2 bb 00 03 cd 15 '
+        'b8 07 c2 bb 00 05 cd 15 '
+        'b8 00 c2 bb 00 01 cd 15 '
+        '31 c0 cd 16 '
+        '3c 6b 74 05 b8 01 4c cd 21 '
+        '81 fd 34 12 74 05 b8 02 4c cd 21 '
+        '80 3e 00 07 3f 74 05 b8 03 4c cd 21 '
+        '80 3e 02 07 a5 74 05 b8 04 4c cd 21 '
+        '80 3e 03 07 1b 74 05 b8 05 4c cd 21 b8 00 4c cd 21')
+    code.extend(bytes(0x400 - len(code)))
+    # After PUSH BP, [BP+12] is status, [BP+10] X, [BP+8] Y.
+    # OR the flags and sum deltas modulo 256, then clobber BP and AX.
+    code.extend(bytes.fromhex(
+        '55 89 e5 8a 46 0c 2e 08 06 00 07 8a 46 0a 2e 00 06 02 07 '
+        '8a 46 08 2e 00 06 03 07 5d 31 ed 31 c0 cb'))
+    return code, ['keyboard', 'registers', 'buttons and signs', 'X motion', 'Y motion']
+
+
 root = Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory() as temp:
     win = os.name == 'nt'
@@ -84,8 +106,8 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run([*command, '--smoke', temp], cwd=root, check=True)
     exe = Path(temp, 'pc.exe' if win else 'pc')
     for mode, row, dy in [(3, 96, -27), (1, 96, -27), (4, 100, -27), (6, 100, -27),
-                          (0x10, 175, -47), (0x12, 240, -64), (0x13, 100, -27)]:
-        program, checks = guest(mode, row, dy)
+                          (0x10, 175, -47), (0x12, 240, -64), (0x13, 100, -27), ('PS/2', 0, 0)]:
+        program, checks = bios_guest() if mode == 'PS/2' else guest(mode, row, dy)
         Path(temp, 'MOUSE.COM').write_bytes(program)
         result = subprocess.run([str(exe), '-r:.', 'MOUSE.COM'], cwd=temp, timeout=12,
                                 env=dict(os.environ, SDL_VIDEODRIVER='dummy', NTVDM_MOUSE_TEST='1'))

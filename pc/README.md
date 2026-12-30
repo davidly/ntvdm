@@ -7,6 +7,7 @@ The PC app embeds ntvdm and displays DOS video memory in an SDL2 window. Windows
 ## Controls
 
 * **F12** hides or shows the keyboard. **F11** toggles fullscreen. F1 through F10 go to DOS.
+* In Windows 3.0, click inside the monitor to capture the mouse. Press **Ctrl+F12** to release it for the host or the on-screen keyboard. Switching to another window also releases it.
 * Click a key to type it, or hold it to repeat. Click Shift, Ctrl or Alt before another key to make a chord. Click a modifier again to cancel it.
 * The [83-key IBM PC layout](https://www.minuszerodegrees.net/5150/keyboard/5150_keyboard_support.htm) has function keys on the left. The keypad controls the cursor until you click Num Lock. Caps Lock, Num Lock and Scroll Lock stay highlighted while active.
 * Exit through the DOS program to save work. Closing the window stops the emulator.
@@ -85,7 +86,27 @@ The GUI supports common 320-pixel-wide unchained Mode X layouts, including 320 �
 
 Move the pointer over the monitor to use the mouse in DOS programs. The GUI provides an INT 33h driver automatically. Clicks on the keyboard still type keys. F12 hides the keyboard without changing the DOS mouse position range.
 
-The driver supports three buttons, position and motion queries, movement limits, press and release counts, event callbacks, and custom cursors in text, CGA, EGA and VGA modes. Programs must support a DOS mouse. Software that reads a serial or PS/2 mouse directly is unsupported.
+The driver supports three buttons, position and motion queries, movement limits, press and release counts, event callbacks, and custom cursors in text, CGA, EGA and VGA modes. The GUI also supports three-byte relative PS/2 packets via the INT 15h/C2h BIOS interface and INT 71h. Direct serial and PS/2 controller access is unsupported.
+
+## Windows 3.0 in real mode
+
+Use a writable copy of an installed Windows 3.0 directory named `WIN3` in a dedicated folder. The tested installation uses CGA.DRV and MOUSE.DRV and has program groups pointing to `C:\WIN3`. Windows may update its settings on exit.
+
+From inside the copied WIN3 directory, run the following command with the path to your GUI executable.
+
+```bat
+F:\github\ntvdm\pc\pc.exe -r:.. -cga "-e:PATH=C:\WIN3;C:\WIN3\SYSTEM,TEMP=C:\WIN3" WIN.COM /R
+```
+
+On Linux, use uppercase DOS filenames and add `-u`.
+
+```sh
+~/github/ntvdm/pc/pc -u -r:.. -cga '-e:PATH=C:\WIN3;C:\WIN3\SYSTEM,TEMP=C:\WIN3' WIN.COM /R
+```
+
+The parent directory becomes drive C. In Program Manager, choose **File → Run**, type **CALC**, then press Enter. Alt+F4 closes Calculator. Press Alt+F4 again and confirm to exit Windows.
+
+The 8086 emulator supports real mode only. Standard and 386 enhanced modes require a newer CPU. While captured, the Windows mouse driver receives relative movement even when a drag would take the host pointer beyond the monitor edges.
 
 ## PC speaker
 
@@ -137,6 +158,6 @@ The smoke build also checks CGA scanlines and palette changes before the CRT eff
 
 Run `python3 pc/test_vga.py` (Windows `python pc\test_vga.py`) to exercise BIOS modes 0Dh–13h, graphics memory windows, palette registers, retrace periods, DOS file transfers and Microsoft BASIC graphics. The SDL smoke test also checks scan timing, Mode X page flips, panning and split screens.
 
-Run `python3 pc/test_mouse.py` (Windows `python pc\test_mouse.py`) to build a temporary GUI and test INT 33h with simulated SDL input in text, CGA, EGA and VGA modes.
+Run `python3 pc/test_mouse.py` (Windows `python pc\test_mouse.py`) to build a temporary GUI and test the PS/2 BIOS and INT 33h with simulated SDL input in text, CGA, EGA and VGA modes.
 
 Run `python3 pc/test_speaker.py` (Windows `python pc\test_speaker.py`) to measure pitch, check speaker gating, and exercise the bell, GW-BASIC and mute paths. The test uses SDL's disk audio driver in a temporary directory. SDL logs the file output as a critical message even on success. The missing-device test deliberately prints an audio warning.
