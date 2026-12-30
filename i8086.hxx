@@ -106,6 +106,7 @@ struct i8086
 
     // emulator API
 
+    void enable_80186() { f80186 = true; }
     void enable_8087();
     bool has_8087() const;
 
@@ -281,6 +282,7 @@ struct i8086
     // bits   0,           2,         4,     6,     7,     8,          9,         10,        11
     bool fCarry, fParityEven, fAuxCarry, fZero, fSign, fTrap, fInterrupt, fDirection, fOverflow;
     bool fIgnoreTrap;
+    bool f80186 = false;
     bool fSyscallEnabled;
 
     // state used for instruction decoding. these start with underscore to differentiate them
@@ -705,6 +707,7 @@ struct i8086
     uint16_t op_inc16( uint16_t val );
     uint16_t op_dec16( uint16_t val );
     void op_interrupt( uint8_t interrupt_num, uint8_t instruction_length );
+    void op_186( uint16_t start );
     void op_rotate8( uint8_t * pval, uint8_t operation, uint8_t amount );
     void op_rotate16( uint16_t * pval, uint8_t operation, uint8_t amount );
     void op_daa();

@@ -20,7 +20,7 @@ mechanism or by directly writing to memory. This includes support for int9
 and int0x1c in applications like Microsoft QuickBasic and the Brief Editor.  
 The command-line emulator remains text-only and has no SDL dependency.
 Only the GUI provides a DOS mouse driver. It can also run
-[Windows 3.0 in real mode](pc/README.md#windows-30-in-real-mode) with the CGA driver.
+[Windows 3.0 in real mode](pc/README.md#windows-30-in-real-mode) with the CGA or VGA driver.
 
 It also includes a disassembler that is used when tracing program execution
 which is useful when debugging why apps don't work properly.
@@ -52,6 +52,20 @@ extra bus cycles aren't modeled. At /s:4770000 the overall result is 1.20.
 
 Given  the  wide variability online regarding the  performance differences
 between the 8088 and 8086 (5%-50%) this seems quite close. 
+
+### Optional 80186 instructions
+
+Use `ntvdm -186 program.exe` or `pc/pc -186 program.exe` for programs that
+need 80186 instructions. Both emulators default to the 8086. Put `-186`
+before the program name. It can be combined with `-87`.
+
+This mode adds immediate shifts and rotates, PUSHA and POPA, immediate PUSH,
+three-operand IMUL, BOUND, ENTER and LEAVE, and string port I/O. The instruction
+trace also follows the selected CPU. On the 8086 some of these encodings act
+as undocumented jumps or returns.
+
+The mode targets real-mode software compatibility. Timings are approximate.
+It does not emulate the integrated 80186 peripherals or protected mode.
 
 ### Optional 8087 math coprocessor
 
@@ -254,6 +268,7 @@ C:\> ntvdm -?
 NT Virtual DOS Machine: emulates an 8086 MS-DOS 3.00 runtime environment enough to run COM/EXE apps
 usage: ntvdm [arguments] <DOS executable> [arg1] [arg2]
   notes:
+     -186             enable the 80186 instruction set (default 8086)
      -87              enable the 8087 math coprocessor
      -b               load/run program as the boot sector at 07c0:0000
      -c               tty mode. don't automatically make text area 80x25.
@@ -370,6 +385,7 @@ $ ntvdm -?
 Usage: ntvdm [OPTION]... PROGRAM [ARGUMENT]...
 Emulates an 8086 and MS-DOS 3.00 runtime environment.
 
+  -186             enable the 80186 instruction set (default 8086)
   -87              enable the 8087 math coprocessor
   -b               load/run program as the boot sector at 07c0:0000
   -c               tty mode. don't automatically make text area 80x25.

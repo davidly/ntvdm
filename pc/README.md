@@ -90,9 +90,9 @@ The driver supports three buttons, position and motion queries, movement limits,
 
 ## Windows 3.0 in real mode
 
-Use a writable copy of an installed Windows 3.0 directory named `WIN3` in a dedicated folder. The tested installation uses CGA.DRV and MOUSE.DRV and has program groups pointing to `C:\WIN3`. Windows may update its settings on exit.
+Use a writable copy of an installed Windows 3.0 directory named `WIN3` in a dedicated folder. The tested installations use MOUSE.DRV and have program groups pointing to `C:\WIN3`. Windows may update its settings on exit.
 
-From inside the copied WIN3 directory, run the following command with the path to your GUI executable.
+For a Windows installation configured with `CGA.DRV`, run the following command from inside the copied WIN3 directory. Adjust the path to your GUI executable.
 
 ```bat
 F:\github\ntvdm\pc\pc.exe -r:.. -cga "-e:PATH=C:\WIN3;C:\WIN3\SYSTEM,TEMP=C:\WIN3" WIN.COM /R
@@ -104,9 +104,19 @@ On Linux, use uppercase DOS filenames and add `-u`.
 ~/github/ntvdm/pc/pc -u -r:.. -cga '-e:PATH=C:\WIN3;C:\WIN3\SYSTEM,TEMP=C:\WIN3' WIN.COM /R
 ```
 
+For **640 × 480, 16-color VGA**, use a Windows 3.0 installation configured with Microsoft's `VGA.DRV` and matching VGA fonts. Run Windows Setup to change the display driver if necessary. The `-186` option enables the immediate shifts that VGA.DRV uses. Omit `-cga` so the emulator exposes VGA.
+
+```bat
+F:\github\ntvdm\pc\pc.exe -186 -r:.. "-e:PATH=C:\WIN3;C:\WIN3\SYSTEM,TEMP=C:\WIN3" WIN.COM /R
+```
+
+```sh
+~/github/ntvdm/pc/pc -186 -u -r:.. '-e:PATH=C:\WIN3;C:\WIN3\SYSTEM,TEMP=C:\WIN3' WIN.COM /R
+```
+
 The parent directory becomes drive C. In Program Manager, choose **File → Run**, type **CALC**, then press Enter. Alt+F4 closes Calculator. Press Alt+F4 again and confirm to exit Windows.
 
-The 8086 emulator supports real mode only. Standard and 386 enhanced modes require a newer CPU. While captured, the Windows mouse driver receives relative movement even when a drag would take the host pointer beyond the monitor edges.
+Both CPU settings support real mode only. Standard and 386 enhanced modes require a newer CPU. While captured, the Windows mouse driver receives relative movement even when a drag would take the host pointer beyond the monitor edges.
 
 ## PC speaker
 

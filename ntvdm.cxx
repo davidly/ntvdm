@@ -694,6 +694,7 @@ static void usage( char const * perr )
     printf( "Usage: %s [OPTION]... PROGRAM [ARGUMENT]...\n", g_thisApp );
     printf( "Emulates an 8086 and MS-DOS 3.30 runtime environment.\n" );
     printf( "\n" );
+    printf( "  -186             enable the 80186 instruction set (default 8086)\n" );
     printf( "  -87              enable the 8087 math coprocessor\n" );
     printf( "  -b               load/run program as the boot sector at 07c0:0000\n" );
 #ifdef NTVDM_PC
@@ -10236,6 +10237,8 @@ int main( int argc, char * argv[] )
 
                 if ( 0 == strcmp( parg + 1, "87" ) )
                     cpu.enable_8087();
+                else if ( 0 == strcmp( parg + 1, "186" ) )
+                    cpu.enable_80186();
                 else if ( 'b' == ca )
                     bootSectorLoad = true;
                 else if ( 's' == ca )

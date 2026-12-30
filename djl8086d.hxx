@@ -398,7 +398,7 @@ class CDisassemble8086
         uint8_t BytesConsumed() { return _bc; } // can be called after Disassemble
         void ClearLastIP() { _pcode = 0; } // jumps and interrupts make instruction length assert invalid
 
-        const char * Disassemble( const uint8_t * pcode )
+        const char * Disassemble( const uint8_t * pcode, bool use186 = false )
         {
             // 0x69 is a fake opcode used by ntvdm for syscall interrupts
 
@@ -415,6 +415,46 @@ class CDisassemble8086
 
             //tracer.TraceQuiet( "{reg %#02x, rm %#02x, isword %d, b12 %04xh, mod %#02x}", _reg, _rm, _isword, _b12, _mod );
         
+            if ( use186 )
+            {
+                switch ( _b0 )
+                {
+                    case 0x60: _da( "pusha" ); return acOut;
+                    case 0x61: _da( "popa" ); return acOut;
+                    case 0x62:
+                        if ( 3 == _mod ) { _da( "invalid" ); _pcode = 0; return acOut; }
+                        _da( "bound  %s, %s", reg_strings[ 8 | _reg ], getmem( _rm, "dword ptr" ) );
+                        _bc++;
+                        _pcode = 0; // may take INT 5
+                        return acOut;
+                    case 0x63: case 0x64: case 0x65: case 0x66: case 0x67:
+                        _da( "invalid" ); _pcode = 0; return acOut;
+                    case 0x68: _da( "push   %04xh", _b12 ); _bc = 3; return acOut;
+                    case 0x69: case 0x6b:
+                        _da( "imul   %s, %s, ", reg_strings[ 8 | _reg ], getrmAsWord() );
+                        _bc++;
+                        if ( 0x69 == _b0 )
+                        {
+                            _daa( "%04xh", pcode[ _bc ] | ( pcode[ _bc + 1 ] << 8 ) );
+                            _bc += 2;
+                        }
+                        else _daa( "%d", (int8_t) pcode[ _bc++ ] );
+                        return acOut;
+                    case 0x6a: _da( "push   %d", (int8_t) _b1 ); _bc = 2; return acOut;
+                    case 0x6c: _da( "insb" ); return acOut;
+                    case 0x6d: _da( "insw" ); return acOut;
+                    case 0x6e: _da( "outsb" ); return acOut;
+                    case 0x6f: _da( "outsw" ); return acOut;
+                    case 0xc0: case 0xc1:
+                        _da( "%s    %s", i_opRot[ _reg ], getrm( _rm ) );
+                        _bc++;
+                        _daa( ", %u", (unsigned) pcode[ _bc++ ] );
+                        return acOut;
+                    case 0xc8: _da( "enter  %04xh, %u", _b12, (unsigned) _b3 ); _bc = 4; return acOut;
+                    case 0xc9: _da( "leave" ); return acOut;
+                }
+            }
+
             switch ( _b0 )
             {
                 case 0x04: _da( "add    al, %02xh", _b1 ); _bc = 2; break;

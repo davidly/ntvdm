@@ -94,7 +94,7 @@ void i8086::reset_disassembler()
 void i8086::trace_state()
 {
     const uint8_t * pcode = flat_address8( cs, ip );
-    const char * pdisassemble = g_Disassembler.Disassemble( pcode );
+    const char * pdisassemble = g_Disassembler.Disassemble( pcode, f80186 );
     tracer.TraceQuiet( "ip %4x, opc %02x %02x %02x %02x %02x, ax %04x, bx %04x, cx %04x, dx %04x, di %04x, "
                        "si %04x, ds %04x, es %04x, cs %04x, ss %04x, bp %04x, sp %04x, %s, %s ; %u\n",
                        ip, pcode[0], pcode[1], pcode[2], pcode[3], pcode[4],
@@ -727,6 +727,7 @@ void i8086::op_rotate8( uint8_t * pval, uint8_t operation, uint8_t amount )
 
 void i8086::op_rotate16( uint16_t * pval, uint8_t operation, uint8_t amount )
 {
+    if ( f80186 && !amount ) return;
     switch( operation )
     {
         case 0: op_rol16( pval, amount ); break;
@@ -1272,6 +1273,119 @@ void i8086::execute_8087()
     }
 }
 
+// These encodings alias conditional jumps and returns on the 8086.
+// Keep their 80186 meanings separate from the default instruction decoder.
+void i8086::op_186( uint16_t start )
+{
+    switch ( _b0 )
+    {
+        case 0x60: // PUSHA saves SP as it was before pushing AX
+        {
+            uint16_t original = sp;
+            push( ax ); push( cx ); push( dx ); push( bx );
+            push( original ); push( bp ); push( si ); push( di );
+            AddCycles( 32 );
+            break;
+        }
+        case 0x61: // POPA skips the saved SP
+            di = pop(); si = pop(); bp = pop(); sp += 2;
+            bx = pop(); dx = pop(); cx = pop(); ax = pop();
+            AddCycles( 47 );
+            break;
+        case 0x62: // BOUND, signed inclusive limits
+        {
+            if ( 3 == get_mod() )
+            {
+                ip = start;
+                op_interrupt( 6, 0 );
+                return;
+            }
+            _bc++;
+            int16_t index = (int16_t) *get_preg16( get_reg() );
+            uint16_t * limits = (uint16_t *) get_rm_ptr_common();
+            int16_t low = (int16_t) read_word( limits );
+            int16_t high = (int16_t) read_word( add_two_wrap( limits ) );
+            AddCycles( 29 );
+            if ( index < low || index > high )
+            {
+                ip = start;
+                op_interrupt( 5, 0 );
+                return;
+            }
+            break;
+        }
+        case 0x68: push( b12() ); _bc += 2; AddCycles( 6 ); break;
+        case 0x6a: push( (int8_t) _b1 ); _bc++; AddCycles( 6 ); break;
+        case 0x69: case 0x6b: // IMUL reg16, r/m16, imm16 or sign-extended imm8
+        {
+            _bc++;
+            int16_t lhs = (int16_t) read_word( get_rm_ptr16() );
+            int16_t rhs = ( 0x69 == _b0 ) ? (int16_t) read_iword( _pcode + _bc ) : (int8_t) _pcode[ _bc ];
+            _bc += ( 0x69 == _b0 ) ? 2 : 1;
+            int32_t product = (int32_t) lhs * rhs;
+            *get_preg16( get_reg() ) = (uint16_t) product;
+            fCarry = fOverflow = ( product < -32768 || product > 32767 );
+            AddCycles( 0x69 == _b0 ? 30 : 22 );
+            break;
+        }
+        case 0x6c: case 0x6d: case 0x6e: case 0x6f: // INS and OUTS
+        {
+            bool repeat = 0xff != prefix_repeat_opcode;
+            uint16_t count = repeat ? cx : 1;
+            uint16_t source = get_seg_value();
+            while ( count )
+            {
+                switch ( _b0 )
+                {
+                    case 0x6c: setmbyte( es, di, i8086_invoke_in_byte( dx ) ); update_index8( di ); break;
+                    case 0x6d: setmword( es, di, i8086_invoke_in_word( dx ) ); update_index16( di ); break;
+                    case 0x6e: i8086_invoke_out_byte( dx, mbyte( source, si ) ); update_index8( si ); break;
+                    case 0x6f: i8086_invoke_out_word( dx, mword( source, si ) ); update_index16( si ); break;
+                }
+                AddCycles( 8 );
+                --count;
+            }
+            if ( repeat ) cx = 0;
+            break;
+        }
+        case 0xc0: case 0xc1: // shift or rotate by an immediate count
+        {
+            _bc++;
+            void * dst = isword() ? (void *) get_rm_ptr16() : (void *) get_rm_ptr8();
+            uint8_t count = _pcode[ _bc++ ] & 31;
+            if ( isword() ) op_rotate16( (uint16_t *) dst, get_reg(), count );
+            else op_rotate8( (uint8_t *) dst, get_reg(), count );
+            RemoveOpcodeCycles();
+            AddCycles( 5 + count );
+            AddMemCycles( 12 );
+            break;
+        }
+        case 0xc8: // ENTER copies enclosing frame pointers before reserving locals
+        {
+            unsigned level = _pcode[ 3 ] & 31;
+            push( bp );
+            uint16_t frame = sp;
+            for ( unsigned i = 1; i < level; ++i )
+                push( mword( ss, bp - 2 * i ) );
+            if ( level ) push( frame );
+            bp = frame;
+            sp -= b12();
+            _bc = 4;
+            AddCycles( level * 4 );
+            break;
+        }
+        case 0xc9: // LEAVE
+            sp = bp;
+            bp = pop();
+            break;
+        default:
+            ip = start;
+            op_interrupt( 6, 0 );
+            return;
+    }
+    ip += _bc;
+}
+
 uint64_t i8086::emulate( uint64_t maxcycles )
 {
     cycles = 0;
@@ -1281,6 +1395,7 @@ uint64_t i8086::emulate( uint64_t maxcycles )
     // instructions advance directly to avoid reloading _bc after a register write.
     for ( uint16_t fetch_ip = ip; cycles < maxcycles; fetch_ip = ip )
     {
+        uint16_t start = fetch_ip; // include prefixes when restarting a faulting instruction
         prefix_segment_override = 0xff;                    // .69% of runtime though both are updated at once
         prefix_repeat_opcode = 0xff;
 
@@ -1313,6 +1428,12 @@ _prefix_set:
         // element table with ~115 entries).
         // Update: newer versions of the compiler no longer use lea, but the tables are still
         // in TEXT even with the /jumptablerdata flag set. It's a frustration, Microsoft.
+
+        if ( f80186 && ( ( _b0 & 0xf0 ) == 0x60 || _b0 == 0xc0 || _b0 == 0xc1 || _b0 == 0xc8 || _b0 == 0xc9 ) )
+        {
+            op_186( start );
+            continue;
+        }
 
         switch( _b0 )
         {
@@ -1940,7 +2061,7 @@ _prefix_set:
                 _bc++;
                 AddMemCycles( 12 );
                 uint8_t *pval = get_rm_ptr8();
-                uint8_t amount = cl();
+                uint8_t amount = f80186 ? cl() & 31 : cl();
                 AddCycles( 4 * amount );
                 op_rotate8( pval, get_reg(), amount );
                 break;
@@ -1950,7 +2071,7 @@ _prefix_set:
                 _bc++;
                 AddMemCycles( 12 );
                 uint16_t *pval = get_rm_ptr16();
-                uint8_t amount = cl();
+                uint8_t amount = f80186 ? cl() & 31 : cl();
                 AddCycles( 4 * amount );
                 op_rotate16( pval, get_reg(), amount );
                 break;
