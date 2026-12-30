@@ -13,6 +13,7 @@
 #endif
 
 namespace pc {
+Mouse pointer;
 static SDL_Window *window;
 static SDL_Renderer *renderer;
 static SDL_Texture *monitor,*board;
@@ -227,8 +228,8 @@ void close() {
 
 bool open() {
 #ifdef PC_SMOKE
-    if (!smokeCGA()) {
-        fprintf(stderr,"CGA scanline test failed\n");
+    if (!smokeCGA() || !smokeVGA()) {
+        fprintf(stderr,"Video scanline test failed\n");
         return false;
     }
 #endif
@@ -255,6 +256,31 @@ bool open() {
     return true;
 }
 
+static void trackPointer(int x,int y) {
+    int u,v;
+    if (CRT::locate(x,y,pointer.height,u,v)) {
+        if (!pointer.inside) pointer.dirty=true;
+        pointer.inside=true;
+        pointer.move(u,v);
+    } else pointer.leave();
+}
+
+static void mouseButton(const SDL_MouseButtonEvent &event) {
+    int index=event.button==SDL_BUTTON_LEFT ? 0 : event.button==SDL_BUTTON_RIGHT ? 1 :
+              event.button==SDL_BUTTON_MIDDLE ? 2 : -1;
+    if (index<0) return;
+    bool press=event.type==SDL_MOUSEBUTTONDOWN;
+    trackPointer(event.x,event.y);
+    if (!press) {
+        pointer.button(index,false); // release even after dragging off the CRT
+        if (index==0 && clicked) releaseMouse();
+    } else if (pointer.inside) {
+        pointer.button(index,true);
+    } else if (index==0 && visible) {
+        mouse(keyboard.hit(event.x,event.y));
+    }
+}
+
 bool poll() {
     Uint32 now=SDL_GetTicks();
     if (now-lastPoll<4) return true;
@@ -268,8 +294,11 @@ bool poll() {
         if (e.type==SDL_QUIT) return false;
         if (e.type==SDL_WINDOWEVENT) {
             paint=true;
+            if (e.window.event==SDL_WINDOWEVENT_LEAVE) pointer.leave();
             if (e.window.event==SDL_WINDOWEVENT_FOCUS_LOST) {
                 releaseMouse();
+                pointer.leave();
+                for (int i=0;i<3;++i) pointer.button(i,false);
                 while (!held.empty()) {
                     auto k=*held.begin();
                     held.erase(k);
@@ -303,10 +332,19 @@ bool poll() {
                 held.insert(k);
                 send(k,true,e.key.repeat);
             } else if (held.erase(k) && !down(k)) send(k,false);
-        } else if (visible && e.type==SDL_MOUSEBUTTONDOWN && e.button.button==SDL_BUTTON_LEFT) {
-            mouse(keyboard.hit(e.button.x,e.button.y));
-        } else if (e.type==SDL_MOUSEBUTTONUP && e.button.button==SDL_BUTTON_LEFT && clicked)
-            releaseMouse();
+        } else if (e.type==SDL_MOUSEMOTION) {
+            trackPointer(e.motion.x,e.motion.y);
+        } else if (e.type==SDL_MOUSEBUTTONDOWN || e.type==SDL_MOUSEBUTTONUP) {
+            uint16_t before=pointer.buttons;
+            mouseButton(e.button);
+            // Give polling DOS programs a chance to see even a short click.
+            if (before!=pointer.buttons) break;
+        }
+    }
+    static bool hidden=false;
+    if (hidden!=pointer.visible()) {
+        hidden=pointer.visible();
+        SDL_ShowCursor(hidden ? SDL_DISABLE : SDL_ENABLE);
     }
     if (clicked && clicked!=SDLK_CAPSLOCK && clicked!=SDLK_NUMLOCKCLEAR &&
         clicked!=SDLK_SCROLLLOCK && SDL_TICKS_PASSED(now,repeatAt)) {
@@ -320,33 +358,39 @@ bool frameDue() { return SDL_GetTicks()-lastFrame>=16; }
 
 const uint8_t *rom() { return font; }
 
-void display(const CGA &cga,const uint8_t *video,int rows,int cursor) {
+void display(VGA &adapter,const uint8_t *video,int rows,int cursor) {
     if (!frameDue() || rows<1 || rows>50) return;
     lastFrame=SDL_GetTicks();
+    pointer.mode(adapter.graphics(),adapter.columns(),rows,adapter.height());
+    static bool wasVisible=false;
+    bool moved=pointer.dirty && (pointer.visible() || wasVisible);
+    pointer.dirty=false;
+    wasVisible=pointer.visible();
     static CRT crt(font);
     static Screen screen{};
     static uint8_t pixels[CGA::size];
     static CGA previous;
     static int oldRows,oldCursor;
     const uint32_t *frame=nullptr;
-    if (cga.graphics()) {
-        if (previous.control!=cga.control || previous.color!=cga.color ||
-            previous.crtc[12]!=cga.crtc[12] || previous.crtc[13]!=cga.crtc[13] ||
-            memcmp(pixels,video,sizeof pixels)) {
-            memcpy(pixels,video,sizeof pixels);
-            frame=crt.graphics(cga,pixels);
+    if (adapter.graphics()) {
+        if (moved || adapter.dirty || previous.control!=adapter.control || previous.color!=adapter.color ||
+            previous.crtc[12]!=adapter.crtc[12] || previous.crtc[13]!=adapter.crtc[13] ||
+            (!adapter.enhanced() && memcmp(pixels,video,sizeof pixels))) {
+            if (!adapter.enhanced()) memcpy(pixels,video,sizeof pixels);
+            adapter.dirty=false;
+            frame=crt.graphics(adapter,pixels);
         }
     } else {
         if (lastFrame%540>=270) cursor=-1;
-        size_t bytes=cga.columns()*rows*sizeof(Cell);
-        if (previous.control!=cga.control || oldRows!=rows || oldCursor!=cursor || memcmp(screen.data(),video,bytes)) {
+        size_t bytes=adapter.columns()*rows*sizeof(Cell);
+        if (moved || previous.control!=adapter.control || oldRows!=rows || oldCursor!=cursor || memcmp(screen.data(),video,bytes)) {
             memcpy(screen.data(),video,bytes);
             oldRows=rows;
             oldCursor=cursor;
-            frame=crt.render(screen,cga.columns(),rows,cursor);
+            frame=crt.render(screen,adapter.columns(),rows,cursor);
         }
     }
-    previous=cga;
+    previous=adapter;
     if (frame) {
         SDL_UpdateTexture(monitor,nullptr,frame,CRT::width*4);
         paint=true;

@@ -101,9 +101,9 @@
 #ifdef NTVDM_PC
 #include "pc/host.hxx"
 #include "pc/pit.hxx"
+#include "pc/mouse.hxx"
 static PIT g_pit;
 static bool g_mute = false;
-static CGA g_cga;
 static bool g_forceCGA = false;
 #endif
 
@@ -939,7 +939,7 @@ uint8_t * GetVideoMem( uint8_t displayPage )
 bool DisplayUpdateRequired()
 {
 #ifdef NTVDM_PC
-    if ( g_cga.graphics() )
+    if ( vga.graphics() )
         return false; // the SDL host compares both banks at frame time
 #endif
     return ( 0 != memcmp( g_bufferLastUpdate, GetVideoMem( GetActiveDisplayPage() ), ScreenColumns * GetScreenRows() * 2 ) );
@@ -2178,10 +2178,10 @@ bool UpdateDisplay()
 {
     assert( g_use80xRowsMode );
 #ifdef NTVDM_PC
-    if ( g_cga.graphics() )
+    if ( vga.graphics() )
     {
         g_displayPending = false;
-        pc::display( g_cga, GetVideoMem( 0 ), 25, -1 );
+        pc::display( vga, GetVideoMem( 0 ), vga.rows(), -1 );
         return false;
     }
 #endif
@@ -2227,7 +2227,7 @@ bool UpdateDisplay()
     uint8_t row, col;
     GetCursorPosition( row, col, GetActiveDisplayPage() );
     bool hidden = ( cpu.mbyte( 0x40, 0x61 ) & 0x60 ) == 0x20;
-    pc::display( g_cga, pbuf, GetScreenRows(), hidden ? -1 : row * ScreenColumns + col );
+    pc::display( vga, pbuf, GetScreenRows(), hidden ? -1 : row * ScreenColumns + col );
 #endif
     return redraw;
 } //UpdateDisplay
@@ -3493,6 +3493,10 @@ void i8086_hard_exit( const char * pcerror )
 
 uint8_t i8086_invoke_in_byte( uint16_t port )
 {
+#ifdef NTVDM_PC
+    if ( port == 0x3da ) vga.attrData = false;
+    if ( port >= 0x3c0 && port <= 0x3cf ) return vga.in( port );
+#endif
     static uint8_t port40 = 0;
     //tracer.Trace( "invoke_in_byte port %#x\n", port );
 
@@ -3515,8 +3519,8 @@ uint8_t i8086_invoke_in_byte( uint16_t port )
     else if ( 0x3d5 == port )
     {
 #ifdef NTVDM_PC
-        if ( g_cga.index < 18 )
-            return g_cga.crtc[g_cga.index];
+        if ( vga.index < 18 )
+            return vga.crtc[vga.index];
 #endif
         return 0;
     }
@@ -3592,7 +3596,7 @@ void i8086_invoke_out_byte( uint16_t port, uint8_t val )
         if ( !g_mute && oldTone != g_pit.tone() )
             pc::tone( g_pit.tone() );
     }
-    g_cga.out( port, val );
+    vga.out( port, val );
 #endif
     if ( 0x20 == port && 0x20 == val ) // End Of Interrupt to 8259A PIC. Enable subsequent interrupts
         g_int9_pending = false;
@@ -3615,10 +3619,10 @@ void i8086_invoke_out_word( uint16_t port, uint16_t val )
 {
     tracer.Trace( "invoke_out_word port %#x, val %#x\n", port, val );
 #ifdef NTVDM_PC
-    if ( port == 0x3d4 || port == 0x3d8 )
+    if ( port == 0x3d4 || port == 0x3d8 || port == 0x3c4 || port == 0x3ce )
     {
-        g_cga.out( port, (uint8_t) val );
-        g_cga.out( port + 1, val >> 8 );
+        vga.out( port, (uint8_t) val );
+        vga.out( port + 1, val >> 8 );
     }
 #endif
 } //i8086_invoke_out_word
@@ -4224,24 +4228,25 @@ void send_character( uint8_t c )
 } //send_character
 
 #ifdef NTVDM_PC
-static void SetCGAMode( uint8_t mode, bool preserve )
+static void SetPCVideoMode( uint8_t mode, bool preserve )
 {
-    g_cga.setMode( mode );
-    ScreenColumns = mode < 2 ? 40 : 80;
+    vga.setMode( mode, preserve );
+    ScreenColumns = vga.columns();
     SetVideoMode( mode );
     SetVideoModeOptions( ( GetVideoModeOptions() & 0x7f ) | ( preserve ? 0x80 : 0 ) );
-    SetScreenRows( 25 );
+    SetScreenRows( vga.rows() );
+    cpu.setmword( 0x40, 0x85, vga.charHeight() );
     SetActiveDisplayPage( 0 );
-    cpu.setmword( 0x40, 0x4a, g_cga.columns() );
-    cpu.setmword( 0x40, 0x4c, g_cga.graphics() ? CGA::size : TextPageSize() );
+    cpu.setmword( 0x40, 0x4a, vga.columns() );
+    cpu.setmword( 0x40, 0x4c, vga.graphics() ? vga.pageSize() : TextPageSize() );
     cpu.setmword( 0x40, 0x4e, 0 );
     memset( cpu.flat_address8( 0x40, 0x50 ), 0, 16 );
     cpu.setmword( 0x40, 0x60, 0x0607 );
-    cpu.setmbyte( 0x40, 0x65, g_cga.control );
-    cpu.setmbyte( 0x40, 0x66, g_cga.color );
-    if ( !preserve )
+    cpu.setmbyte( 0x40, 0x65, vga.control );
+    cpu.setmbyte( 0x40, 0x66, vga.color );
+    if ( !preserve && !vga.enhanced() )
     {
-        if ( g_cga.graphics() )
+        if ( vga.graphics() )
             memset( GetVideoMem( 0 ), 0, CGA::size );
         else
         {
@@ -4256,10 +4261,11 @@ static void SetCGAMode( uint8_t mode, bool preserve )
     ScheduleDisplayUpdate();
 }
 
-static void CGACharacter( uint8_t ch, uint8_t ink )
+static void GraphicsCharacter( uint8_t ch, uint8_t ink )
 {
     uint8_t row, col;
-    GetCursorPosition( row, col, 0 );
+    uint8_t page = GetActiveDisplayPage();
+    GetCursorPosition( row, col, page );
     uint8_t * video = GetVideoMem( 0 );
     switch ( ch )
     {
@@ -4268,64 +4274,165 @@ static void CGACharacter( uint8_t ch, uint8_t ink )
         case 10: row++; break;
         case 13: col = 0; break;
         default:
-            g_cga.glyph( video, col, row, pc::rom() + 8 * ch, ink );
-            if ( ++col >= g_cga.columns() )
+            vga.glyph( video, col, row, pc::rom() + 8 * ch, ink, page );
+            if ( ++col >= vga.columns() )
             {
                 col = 0;
                 row++;
             }
     }
-    if ( row >= 25 )
+    if ( row >= vga.rows() )
     {
-        g_cga.scroll( video, 0, 0, g_cga.columns() - 1, 24, 1, false, 0 );
-        row = 24;
+        vga.scroll( video, 0, 0, vga.columns() - 1, vga.rows() - 1, 1, false, 0, page );
+        row = vga.rows() - 1;
     }
-    SetCursorPosition( row, col, 0 );
+    SetCursorPosition( row, col, page );
 }
 
-// A CGA graphics page occupies both banks. Never let the text BIOS
-// interpret it as character/attribute pairs.
-static bool CGAInterrupt( uint8_t function )
+static void GraphicsPalette()
+{
+    int sub = cpu.al(), index = cpu.bl();
+    uint16_t offset = cpu.get_dx(), seg = cpu.get_es();
+    switch ( sub )
+    {
+        case 0: vga.attr[index & 15] = cpu.bh(); break;
+        case 1: vga.attr[17] = cpu.bh(); break;
+        case 2: case 9:
+            for ( int i = 0; i <= 16; ++i )
+            {
+                uint8_t & reg = vga.attr[16 == i ? 17 : i];
+                if ( 2 == sub ) reg = cpu.mbyte( seg, offset++ );
+                else cpu.setmbyte( seg, offset++, reg );
+            }
+            break;
+        case 7: cpu.set_bh( vga.attr[index & 15] ); break;
+        case 8: cpu.set_bh( vga.attr[17] ); break;
+        case 0x10:
+            vga.out( 0x3c8, index );
+            vga.out( 0x3c9, cpu.dh() );
+            vga.out( 0x3c9, cpu.ch() );
+            vga.out( 0x3c9, cpu.cl() );
+            break;
+        case 0x12: case 0x17:
+            vga.out( 0x12 == sub ? 0x3c8 : 0x3c7, index );
+            for ( int i = 0; i < 3 * cpu.get_cx(); ++i )
+                if ( 0x12 == sub ) vga.out( 0x3c9, cpu.mbyte( seg, offset++ ) );
+                else cpu.setmbyte( seg, offset++, vga.in( 0x3c9 ) );
+            break;
+        case 0x15:
+            cpu.set_dh( vga.dac[index][0] );
+            cpu.set_ch( vga.dac[index][1] );
+            cpu.set_cl( vga.dac[index][2] );
+            break;
+        case 0x18: vga.pelMask = cpu.bl(); break;
+        case 0x19: cpu.set_bl( vga.pelMask ); break;
+        default: return;
+    }
+    vga.dirty = true;
+}
+
+// Never let the text BIOS interpret graphics as character/attribute pairs.
+static bool PCVideoInterrupt( uint8_t function )
 {
     if ( g_forceCGA && ( function == 0x12 || function == 0x1a || function == 0x11 ) )
         return true; // no EGA/VGA extensions during adapter detection
 
+    if ( !g_forceCGA && 0x1b == function && !cpu.get_bx() )
+    {
+        // VGA state buffer. Its first display fields mirror the BIOS data area.
+        uint8_t info[64] = { 0, 0xd0, 0, 0xf0 };
+        memcpy( info + 4, cpu.flat_address8( 0x40, 0x49 ), 30 );
+        info[0x22] = GetScreenRowsM1();
+        info[0x23] = vga.graphics() ? vga.charHeight() : GetScreenRows() == 25 ? 16 : 8;
+        info[0x25] = GetVideoDisplayCombination();
+        int colors = vga.graphics() ? vga.mask() + 1 : 16;
+        info[0x27] = (uint8_t) colors;
+        info[0x28] = colors >> 8;
+        info[0x29] = !vga.graphics() ? TextPageCount() : vga.pages();
+        info[0x2a] = !vga.graphics() ? 2 : vga.height() == 480 ? 3 : vga.height() == 350 ? 1 : 0;
+        info[0x31] = 3;
+        for ( int i = 0; i < 64; ++i )
+            cpu.setmbyte( cpu.get_es(), cpu.get_di() + i, info[i] );
+        cpu.set_al( 0x1b );
+        return true;
+    }
+    if ( 0x12 == function && 0x10 == cpu.bl() )
+    {
+        cpu.set_bx( 3 ); // color adapter with 256 KiB
+        cpu.set_cx( 9 ); // color display, enhanced resolution
+        return true;
+    }
     if ( 0 == function )
     {
         uint8_t mode = cpu.al() & 0x7f;
+        if ( mode >= 0x0d && mode <= 0x13 )
+        {
+            if ( !g_forceCGA ) SetPCVideoMode( mode, 0 != ( cpu.al() & 0x80 ) );
+            return true;
+        }
         // Preserve the existing 43/50-row compatibility handling for
         // programs which stay in the default 80-column text mode.
-        if ( mode <= 6 && ( 3 != mode || 3 != GetVideoMode() || g_cga.graphics() || g_forceCGA ) )
+        if ( mode <= 6 && ( 3 != mode || 3 != GetVideoMode() || vga.graphics() || g_forceCGA ) )
         {
-            SetCGAMode( mode, 0 != ( cpu.al() & 0x80 ) );
+            SetPCVideoMode( mode, 0 != ( cpu.al() & 0x80 ) );
             return true;
         }
     }
-    if ( !g_cga.graphics() )
+    if ( 0x11 == function && 0x30 == cpu.al() )
+    {
+        int h = vga.graphics() ? vga.charHeight() : GetScreenRows() == 25 ? 16 : 8;
+        cpu.set_es( 0xf000 );
+        // The high-resolution fonts are expanded from the IBM PC ROM.
+        int font = h == 16 ? 0xb000 : h == 14 ? 0xa000 : 0xe000;
+        switch ( cpu.bh() )
+        {
+            case 0: case 4: font = 0xe400; break;
+            case 2: case 5: font = 0xa000; break;
+            case 3: font = 0xe000; break;
+            case 6: case 7: font = 0xb000; break;
+        }
+        cpu.set_bp( font );
+        cpu.set_cx( h );
+        cpu.set_dl( GetScreenRowsM1() );
+        return true;
+    }
+    if ( !vga.graphics() )
         return false;
 
     uint8_t * video = GetVideoMem( 0 );
     uint8_t row, col;
+    uint8_t page = GetActiveDisplayPage();
+    int pages = vga.pages();
+    uint8_t requested = cpu.bh() < pages ? cpu.bh() : 0;
     switch ( function )
     {
-        case 2: SetCursorPosition( cpu.dh(), cpu.dl(), 0 ); break;
+        case 2: SetCursorPosition( cpu.dh(), cpu.dl(), requested ); break;
         case 3:
-            GetCursorPosition( row, col, 0 );
+            GetCursorPosition( row, col, requested );
             cpu.set_dh( row );
             cpu.set_dl( col );
             cpu.set_cx( cpu.mword( 0x40, 0x60 ) );
             break;
-        case 5: break; // only page zero
+        case 5:
+            if ( cpu.al() < pages && vga.enhanced() )
+            {
+                int start = cpu.al() * vga.pageSize();
+                SetActiveDisplayPage( cpu.al() );
+                cpu.setmword( 0x40, 0x4e, start );
+                vga.crtc[12] = start >> 8;
+                vga.crtc[13] = start;
+            }
+            break;
         case 6: case 7:
-            g_cga.scroll( video, cpu.cl(), cpu.ch(), cpu.dl(), cpu.dh(), cpu.al(), 7 == function, cpu.bh() );
+            vga.scroll( video, cpu.cl(), cpu.ch(), cpu.dl(), cpu.dh(), cpu.al(), 7 == function, cpu.bh(), page );
             break;
         case 8:
         {
-            GetCursorPosition( row, col, 0 );
+            GetCursorPosition( row, col, requested );
             uint8_t bits[8] = {};
             for ( int y = 0; y < 8; y++ )
                 for ( int x = 0; x < 8; x++ )
-                    if ( g_cga.read( video, col * 8 + x, row * 8 + y ) )
+                    if ( vga.read( video, col * 8 + x, row * vga.charHeight() + ( y * vga.charHeight() + 7 ) / 8, requested ) )
                         bits[y] |= 128 >> x;
             cpu.set_ax( 0 );
             for ( int ch = 0; ch < 256; ch++ )
@@ -4337,11 +4444,11 @@ static bool CGAInterrupt( uint8_t function )
             break;
         }
         case 9: case 0x0a:
-            GetCursorPosition( row, col, 0 );
-            for ( int i = 0; i < cpu.get_cx() && row < 25; i++ )
+            GetCursorPosition( row, col, requested );
+            for ( int i = 0; i < cpu.get_cx() && row < vga.rows(); i++ )
             {
-                g_cga.glyph( video, col, row, pc::rom() + 8 * cpu.al(), cpu.bl() );
-                if ( ++col >= g_cga.columns() )
+                vga.glyph( video, col, row, pc::rom() + 8 * cpu.al(), cpu.bl(), requested );
+                if ( ++col >= vga.columns() )
                 {
                     col = 0;
                     row++;
@@ -4349,20 +4456,27 @@ static bool CGAInterrupt( uint8_t function )
             }
             break;
         case 0x0b:
+            if ( vga.enhanced() )
+            {
+                if ( !cpu.bh() ) vga.attr[0] = cpu.bl() & 63;
+                vga.dirty = true;
+                break;
+            }
             if ( 0 == cpu.bh() )
-                g_cga.color = ( g_cga.color & 0x20 ) | ( cpu.bl() & 0x1f );
+                vga.color = ( vga.color & 0x20 ) | ( cpu.bl() & 0x1f );
             else if ( 1 == cpu.bh() )
-                g_cga.color = ( g_cga.color & 0x1f ) | ( ( cpu.bl() & 1 ) << 5 );
-            cpu.setmbyte( 0x40, 0x66, g_cga.color );
+                vga.color = ( vga.color & 0x1f ) | ( ( cpu.bl() & 1 ) << 5 );
+            cpu.setmbyte( 0x40, 0x66, vga.color );
             break;
-        case 0x0c: g_cga.write( video, cpu.get_cx(), cpu.get_dx(), cpu.al() ); break;
-        case 0x0d: cpu.set_al( g_cga.read( video, cpu.get_cx(), cpu.get_dx() ) ); break;
-        case 0x0e: CGACharacter( cpu.al(), cpu.bl() ); break;
+        case 0x0c: vga.write( video, cpu.get_cx(), cpu.get_dx(), cpu.al(), requested ); break;
+        case 0x0d: cpu.set_al( vga.read( video, cpu.get_cx(), cpu.get_dx(), requested ) ); break;
+        case 0x0e: GraphicsCharacter( cpu.al(), cpu.bl() ); break;
         case 0x0f:
             cpu.set_al( GetVideoMode() | ( GetVideoModeOptions() & 0x80 ) );
-            cpu.set_ah( g_cga.columns() );
-            cpu.set_bh( 0 );
+            cpu.set_ah( vga.columns() );
+            cpu.set_bh( page );
             break;
+        case 0x10: GraphicsPalette(); break;
         case 0x11: break;
         default: return false;
     }
@@ -4378,7 +4492,7 @@ void handle_int_10( uint8_t c )
         if ( !g_mute ) pc::bell();
         return;
     }
-    if ( CGAInterrupt( c ) )
+    if ( PCVideoInterrupt( c ) )
         return;
 #endif
     uint8_t row, col;
@@ -5090,6 +5204,10 @@ void HandleAppExit()
 
     trace_all_open_files();
 
+#ifdef NTVDM_PC
+    if ( pc::pointer.handler.owner == g_currentPSP )
+        pc::pointer.install( {} );
+#endif
     CloseProcessFiles( g_currentPSP );
 
     trace_all_open_files_fcb();
@@ -5357,8 +5475,8 @@ void output_character( char ch )
         if ( !g_mute ) pc::bell();
         return;
     }
-    if ( g_cga.graphics() )
-        return CGACharacter( ch, g_cga.mask() );
+    if ( vga.graphics() )
+        return GraphicsCharacter( ch, vga.mask() );
 #endif
     if ( g_use80xRowsMode )
     {
@@ -7144,6 +7262,11 @@ void handle_int_21( uint8_t c )
                     memset( p, 0, toRead );
                     tracer.Trace( "  attempting to read %u == %04x bytes \n", toRead, toRead );
                     size_t numRead = fread( p, 1, toRead, fp );
+#ifdef NTVDM_PC
+                    // DOS programs can load a bitmap directly into A000.
+                    if ( vga.enhanced() && p < memory + 0xb0000 && p + numRead > memory + 0xa0000 )
+                        for ( size_t i = 0; i < numRead; ++i ) cpu.write_byte( p + i, p[i] );
+#endif
                     if ( numRead )
                     {
                         cpu.set_ax( (uint16_t) toRead );
@@ -7201,7 +7324,7 @@ void handle_int_21( uint8_t c )
                 if ( 1 == handle || 2 == handle )
                 {
 #ifdef NTVDM_PC
-                    if ( g_cga.graphics() )
+                    if ( vga.graphics() )
                         output_string( (char *) p, cpu.get_cx() );
                     else
 #endif
@@ -7295,6 +7418,10 @@ void handle_int_21( uint8_t c )
                 cpu.set_ax( 0 );
 
                 fseek( fp, 0, SEEK_CUR );
+#ifdef NTVDM_PC
+                if ( vga.enhanced() && p < memory + 0xb0000 && p + len > memory + 0xa0000 )
+                    for ( size_t i = 0; i < len; ++i ) p[i] = cpu.read_byte( p + i );
+#endif
                 size_t numWritten = fwrite( p, len, 1, fp );
                 if ( numWritten || ( 0 == len ) )
                 {
@@ -8551,8 +8678,150 @@ void TrackInterruptsCalled( uint8_t interrupt_num, uint8_t ah, bool ah_used )
     }
 } //TrackInterruptsCalled
 
+#ifdef NTVDM_PC
+static uint16_t g_mouseReturnIP;
+static bool g_mouseInCallback = false;
+
+static void MouseInterrupt()
+{
+    pc::Mouse & m = pc::pointer;
+    m.mode( vga.graphics(), vga.columns(), GetScreenRows(), vga.height() );
+    uint16_t fn = cpu.get_ax(), bx = cpu.get_bx(), cx = cpu.get_cx(), dx = cpu.get_dx();
+    switch ( fn )
+    {
+        case 0: case 0x21: // reset
+            m.reset();
+            cpu.set_ax( 0xffff );
+            cpu.set_bx( 3 );
+            break;
+        case 1:
+            if ( m.hidden ) m.hidden--;
+            m.dirty = true;
+            break;
+        case 2:
+            if ( m.hidden < 32767 ) m.hidden++;
+            m.dirty = true;
+            break;
+        case 3:
+            cpu.set_bx( m.buttons );
+            cpu.set_cx( m.column() );
+            cpu.set_dx( m.row() );
+            break;
+        case 4: m.position( (int16_t) cx, (int16_t) dx ); break;
+        case 5: case 6:
+        {
+            pc::Mouse::Button & b = ( 5 == fn ? m.press : m.release )[ bx < 3 ? bx : 0 ];
+            cpu.set_ax( m.buttons );
+            cpu.set_bx( b.count );
+            cpu.set_cx( b.x );
+            cpu.set_dx( b.y );
+            b.count = 0;
+            break;
+        }
+        case 7: case 8:
+            ( 7 == fn ? m.horizontal : m.vertical ).set( (int16_t) cx, (int16_t) dx );
+            m.position( m.x, m.y );
+            break;
+        case 9:
+            m.hotX = (int16_t) bx;
+            m.hotY = (int16_t) cx;
+            for ( int i = 0; i < 32; ++i )
+                m.shape[i] = cpu.mword( cpu.get_es(), dx + 2 * i );
+            m.dirty = true;
+            break;
+        case 0x0a:
+            m.hardware = ( 1 == bx );
+            m.textAnd = cx;
+            m.textXor = dx;
+            m.dirty = true;
+            break;
+        case 0x0b:
+            cpu.set_cx( m.dx );
+            cpu.set_dx( m.dy );
+            m.dx = m.dy = 0;
+            break;
+        case 0x0c: case 0x14:
+        {
+            pc::Mouse::Handler old = m.handler;
+            m.install( { cx, cpu.get_es(), dx, g_currentPSP } );
+            if ( 0x14 == fn )
+            {
+                cpu.set_cx( old.mask );
+                cpu.set_es( old.segment );
+                cpu.set_dx( old.offset );
+            }
+            break;
+        }
+        case 0x15:
+            cpu.set_bx( sizeof( pc::MouseState ) );
+            break;
+        case 0x16: case 0x17:
+        {
+            pc::MouseState state = m;
+            uint8_t * data = (uint8_t *) &state;
+            for ( size_t i = 0; i < sizeof( state ); i++ )
+            {
+                uint16_t offset = (uint16_t) ( dx + i );
+                if ( 0x16 == fn )
+                    cpu.setmbyte( cpu.get_es(), offset, data[i] );
+                else
+                    data[i] = cpu.mbyte( cpu.get_es(), offset );
+            }
+            if ( 0x17 == fn )
+            {
+                static_cast<pc::MouseState &>( m ) = state;
+                m.handler.owner = g_currentPSP;
+                m.pending.clear();
+                m.dirty = true;
+            }
+            break;
+        }
+        case 0x24:
+            cpu.set_bx( 0x0600 ); // driver version
+            cpu.set_cx( 0x0400 ); // PS/2 mouse
+            break;
+        default:
+            tracer.Trace( "unsupported mouse function %04x\n", fn );
+            break;
+    }
+}
+
+// A DOS mouse handler returns with RETF. Save the interrupted context on
+// the guest stack and have our low-memory stub restore it with IRET.
+static void DispatchMouseCallback()
+{
+    pc::Mouse & m = pc::pointer;
+    pc::Mouse::Event e = m.pending.front();
+    m.pending.pop_front();
+    g_mouseInCallback = true;
+    cpu.push( cpu.get_flags() );
+    cpu.push( cpu.get_cs() );
+    cpu.push( cpu.get_ip() );
+    cpu.push( cpu.get_ax() ); cpu.push( cpu.get_bx() );
+    cpu.push( cpu.get_cx() ); cpu.push( cpu.get_dx() );
+    cpu.push( cpu.get_si() ); cpu.push( cpu.get_di() );
+    cpu.push( cpu.get_bp() ); cpu.push( cpu.get_ds() ); cpu.push( cpu.get_es() );
+    cpu.push( InterruptRoutineSegment );
+    cpu.push( g_mouseReturnIP );
+    tracer.Trace( "mouse callback %04x:%04x event %02x buttons %u at %u,%u\n", m.handler.segment, m.handler.offset, e.flags, e.buttons, e.x, e.y );
+    cpu.set_ax( e.flags ); cpu.set_bx( e.buttons );
+    cpu.set_cx( e.x ); cpu.set_dx( e.y );
+    cpu.set_si( e.dx ); cpu.set_di( e.dy );
+    cpu.set_cs( m.handler.segment );
+    cpu.set_ip( m.handler.offset );
+    cpu.set_flags( cpu.get_flags() & ~0x600 ); // clear direction and interrupt flags
+}
+#endif
+
 void i8086_invoke_syscall( uint8_t interrupt_num )
 {
+#ifdef NTVDM_PC
+    if ( 0xfe == interrupt_num )
+    {
+        g_mouseInCallback = false;
+        return;
+    }
+#endif
     unsigned char c = cpu.ah();
     bool ah_used = false;
     const char * pintstr = get_interrupt_string( interrupt_num, c, ah_used );
@@ -8806,8 +9075,11 @@ void i8086_invoke_syscall( uint8_t interrupt_num )
     }
     else if ( 0x33 == interrupt_num )
     {
-        // mouse
+#ifdef NTVDM_PC
+        MouseInterrupt();
+#else
         cpu.set_ax( 0 ); // hardware / driver not installed
+#endif
         return;
     }
 
@@ -10007,6 +10279,9 @@ int main( int argc, char * argv[] )
             }
         }
 
+#ifdef NTVDM_PC
+        if ( !g_forceCGA ) g_segHardware = 0xa000; // reserve the EGA/VGA aperture
+#endif
         // Microsoft Pascal v1.0's second pass PAS2.EXE requires end of 64k block, not the middle of a block.
         // Overload -h to do this as well -- have a conformant address space for apps.
 
@@ -10131,9 +10406,25 @@ int main( int argc, char * argv[] )
         }
 
 #ifdef NTVDM_PC
+        g_mouseReturnIP = (uint16_t) codeOffset;
+        const uint8_t mouseReturn[] = {
+            0x07, 0x1f, 0x5d, 0x5f, 0x5e, 0x5a, 0x59, 0x5b, 0x58, // pop es, ds, bp, di, si, dx, cx, bx, ax
+            0xcd, i8086_interrupt_syscall, 0xfe, 0xcf // finish callback, iret
+        };
+        memcpy( pRoutines + codeOffset, mouseReturn, sizeof( mouseReturn ) );
         if ( g_forceCGA )
             SetVideoDisplayCombination( 2 );
+        const uint8_t capabilities[16] = { 0x7f, 0xe0, 0x0f, 0, 0, 0, 0, 7, 1, 1 };
+        memcpy( cpu.flat_address8( 0xf000, 0xd000 ), capabilities, sizeof( capabilities ) );
         // DOS graphics libraries also read the original PC font directly.
+        for ( int h = 14; h <= 16; h += 2 )
+        {
+            uint8_t * font = cpu.flat_address8( 0xf000, 14 == h ? 0xa000 : 0xb000 );
+            for ( int ch = 0; ch < 256; ++ch )
+                for ( int y = 0; y < h; ++y )
+                    font[ch * h + y] = pc::rom()[ch * 8 + y * 8 / h];
+        }
+        memcpy( cpu.flat_address8( 0xf000, 0xe000 ), pc::rom(), 256 * 8 );
         memcpy( cpu.flat_address8( 0xf000, 0xfa6e ), pc::rom(), 128 * 8 );
 #endif
 
@@ -10292,6 +10583,13 @@ int main( int argc, char * argv[] )
 
             if ( cpu.get_interrupt() && !cpu.get_trap() )
             {
+#ifdef NTVDM_PC
+                if ( !pc::pointer.pending.empty() && !g_mouseInCallback )
+                {
+                    DispatchMouseCallback();
+                    continue;
+                }
+#endif
                 // if the keyboard peek thread has detected a keystroke, process it with an int 9.
                 // don't plumb through port 60 since most apps work without that. (not quick basic 2 though)
 
@@ -10385,7 +10683,7 @@ int main( int argc, char * argv[] )
 #endif
 
 #ifdef NTVDM_PC
-        if ( g_cga.graphics() )
+        if ( vga.graphics() )
             printVideoMemory = false;
 #endif
         if ( printVideoMemory )

@@ -33,8 +33,58 @@ static bool smokeCGA() {
     return row[0]==0;
 }
 
+// Verify the pixels and palette entering the CRT, independent of BIOS reads.
+static bool smokeVGA() {
+    uint8_t row[640];
+    vga.setMode(0x10);
+    vga.write(nullptr,639,349,6,1);
+    vga.crtc[12]=0x80;
+    vga.scanline(nullptr,349,row);
+    const uint8_t brown[]={42,21,0};
+    if (row[638] || row[639]!=6 || memcmp(vga.colorRGB(6),brown,3)) return false;
+    vga.setMode(0x12);
+    vga.write(nullptr,639,479,15);
+    vga.scanline(nullptr,479,row);
+    if (row[639]!=15 || row[638]) return false;
+    vga.setMode(0x13);
+    vga.store(63999,203);
+    vga.scanline(nullptr,199,row);
+    if (row[637] || row[638]!=203 || row[639]!=203) return false;
+    vga.out(0x3c8,203);
+    const uint8_t custom[]={60,20,40};
+    for (auto component:custom) vga.out(0x3c9,component);
+    bool ok=!memcmp(vga.colorRGB(row[639]),custom,3);
+    vga.setMode(3);
+    return ok;
+}
+
+// Exercise the same pointer path as the release build, with logical
+// coordinates supplied after SDL's usual window scaling.
+static bool mousePoll(SDL_Event *out) {
+    static unsigned step=0;
+    static Uint32 start=SDL_GetTicks();
+    if (!pc::pointer.handler.mask || step>=10 || SDL_GetTicks()-start<80) return false;
+    *out={};
+    if (step==0 || step==7) {
+        out->type=SDL_MOUSEMOTION;
+        out->motion.x=936;
+        out->motion.y=366;
+    } else {
+        static const Uint8 buttons[]={SDL_BUTTON_LEFT,SDL_BUTTON_RIGHT,SDL_BUTTON_MIDDLE,SDL_BUTTON_LEFT};
+        unsigned transition=step<7 ? step-1 : step-2;
+        out->type=transition%2 ? SDL_MOUSEBUTTONUP : SDL_MOUSEBUTTONDOWN;
+        out->button.button=buttons[transition/2];
+        out->button.x=step<7 ? 640 : 692;
+        out->button.y=step<7 ? 480 : CRT::height+194; // click K on the keyboard
+    }
+    ++step;
+    start=SDL_GetTicks();
+    return true;
+}
+
 static bool smokePoll(SDL_Window *window,SDL_Event *out) {
     if (SDL_PollEvent(out)) return true;
+    if (SDL_getenv("NTVDM_MOUSE_TEST")) return mousePoll(out);
     enum Stage { initial, repeat, fullscreen, restored, hidden, shown, f10up,
                  shift, shiftUp, letter, letterUp, guest };
     static int stage=initial;

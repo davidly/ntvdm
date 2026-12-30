@@ -37,7 +37,47 @@ The GUI supports 40- and 80-column text, 320 × 200 four-color graphics (BIOS mo
 
 Use `-cga` for programs that detect the graphics adapter. It suppresses EGA/VGA detection so Turbo Pascal 5.5 can select `CGA.BGI` automatically. Keep the driver and any required font files in the DOS program directory. Programs that select a CGA mode explicitly can run without the switch.
 
-The emulator handles standard CGA display modes and colors. Composite artifact colors, precise retrace timing, custom CRTC timings, EGA/VGA graphics, and DOS mouse input are unsupported.
+The emulator handles standard CGA display modes and colors. Composite artifact colors and precise retrace timing are unsupported.
+
+## EGA and VGA graphics
+
+![The 256-color sunset from VIDEO.BAS running in the IBM PC app](vga.jpg)
+
+The GUI reports a VGA color adapter with 256 KiB of video memory by default. Run the [Microsoft BASIC demo](../qbx/VIDEO.BAS) from the repository root. Press a key to advance from the EGA curves to the VGA wireframe, then to a 256-color sunset and back to DOS.
+
+On Linux or macOS, run
+
+```sh
+cd qbx
+../pc/pc -u -r:. QBX.EXE /RUN VIDEO.BAS
+```
+
+On Windows, run
+
+```bat
+cd qbx
+..\pc\pc.exe -r:. QBX.EXE /RUN VIDEO.BAS
+```
+
+| BIOS mode | Resolution | Colors |
+| --- | --- | --- |
+| 0Dh | 320 × 200 | 16 |
+| 0Eh | 640 × 200 | 16 |
+| 0Fh | 640 × 350 | 4 monochrome levels |
+| 10h | 640 × 350 | 16 |
+| 11h | 640 × 480 | 2 |
+| 12h | 640 × 480 | 16 |
+| 13h | 320 × 200 | 256 |
+
+Programs can use BIOS graphics calls, access video memory at A000:0000 and program the palette. The emulator handles plane selection, latches, color comparison, write modes 0–3, graphics pages and the VGA DAC. Turbo Pascal programs using the Graph unit need `EGAVGA.BGI` in the driver directory.
+
+The taller BIOS graphics fonts are scaled from the PC character ROM. Custom video timings, unchained Mode X layouts and VESA/SVGA modes are outside the supported set. The command-line emulator remains text-only.
+
+## DOS mouse
+
+Move the pointer over the monitor to use the mouse in DOS programs. The GUI provides an INT 33h driver automatically. Clicks on the keyboard still type keys. F12 hides the keyboard without changing the DOS mouse position range.
+
+The driver supports three buttons, position and motion queries, movement limits, press and release counts, event callbacks, and custom cursors in text, CGA, EGA and VGA modes. Programs must support a DOS mouse. Software that reads a serial or PS/2 mouse directly is unsupported.
 
 ## PC speaker
 
@@ -86,5 +126,9 @@ Run `./pc/smoke.sh` on Linux or macOS, or `powershell -NoProfile -ExecutionPolic
 The temporary test build switches fullscreen on and off, ignores an F11 repeat, and hides and restores the keyboard. The DOS program in `smoke.hex` checks its argument, BIOS F10 and Shift+K input, and the corresponding press and release scan codes on port 60h. It exits with code 75 on success.
 
 The smoke build also checks CGA scanlines and palette changes before the CRT effects. After building the regular GUI, run `python3 pc/test_cga.py` (Windows `python pc\test_cga.py`) to check BIOS services, direct video memory, text pages and mode switches using SDL’s dummy driver.
+
+Run `python3 pc/test_vga.py` (Windows `python pc\test_vga.py`) to exercise BIOS modes 0Dh–13h, direct video memory, palette registers, DOS file transfers and Microsoft BASIC graphics.
+
+Run `python3 pc/test_mouse.py` (Windows `python pc\test_mouse.py`) to build a temporary GUI and test INT 33h with simulated SDL input in text, CGA, EGA and VGA modes.
 
 Run `python3 pc/test_speaker.py` (Windows `python pc\test_speaker.py`) to measure pitch, check speaker gating, and exercise the bell, GW-BASIC and mute paths. The test uses SDL's disk audio driver in a temporary directory. SDL logs the file output as a critical message even on success. The missing-device test deliberately prints an audio warning.

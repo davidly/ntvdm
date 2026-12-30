@@ -1,5 +1,5 @@
 #pragma once
-#include "cga.hxx"
+#include "vga.hxx"
 #include "../keyboard_event.hxx"
 
 namespace pc {
@@ -12,5 +12,5 @@ namespace pc {
     bool next(TerminalKey &event);
     bool frameDue();
     const uint8_t *rom();
-    void display(const CGA &cga, const uint8_t *video, int rows, int cursor);
+    void display(VGA &adapter, const uint8_t *video, int rows, int cursor);
 }

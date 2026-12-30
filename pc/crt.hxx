@@ -1,6 +1,7 @@
-// IBM CGA display. The output is a top-down 32-bit RGB888 buffer.
+// IBM PC display. The output is a top-down 32-bit RGB888 buffer.
 #pragma once
-#include "cga.hxx"
+#include "vga.hxx"
+#include "mouse.hxx"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -45,6 +46,10 @@ private:
         return (channel(r)<<16)|(channel(g)<<8)|channel(b);
     }
 
+    // Both the CRT sampler and SDL mouse use these inverse optics.
+    static float rasterX(float u,float r2) { return 320+u*(353+14*r2); }
+    static float rasterY(float v,float r2,int h) { return h*(.5f+v*(.557f+.021f*r2)); }
+
     Sample optics(int x,int y) const {
         float u=(x+.5f)*2/width-1, v=(y+.5f)*2/height-1;
         float r2=u*u+v*v;
@@ -71,8 +76,8 @@ private:
         uint32_t base=rgb(4+light*9+grain,5+light*11+grain,6+light*13+grain);
 
         // Inverse barrel distortion. Recompute only on text mode changes.
-        float sx=pad+319.5f+u*(353+14*r2);
-        float sy=pad+(lines-1)*.5f+v*lines*(.557f+.021f*r2);
+        float sx=pad-.5f+rasterX(u,r2);
+        float sy=pad-.5f+rasterY(v,r2,lines);
         if (sx<0 || sy<0 || sx>=stride-1 || sy>=lines+pad*2-1)
             return {-1,0,0,0,base};
         float dx=sx-int(sx), dy=sy-int(sy);
@@ -99,11 +104,19 @@ private:
     }
 
 public:
+    static bool locate(int x,int y,int h,int &col,int &row) {
+        float u=(x+.5f)*2/width-1, v=(y+.5f)*2/height-1;
+        float r2=u*u+v*v;
+        col=int(std::floor(rasterX(u,r2)));
+        row=int(std::floor(rasterY(v,r2,h)));
+        return col>=0 && col<640 && row>=0 && row<h;
+    }
+
     explicit CRT(const uint8_t *font) : rom(font),map(width*height),frame(width*height) {}
 
-    void prepare(int rows) {
-        if (lines!=rows*8) {
-            lines=rows*8;
+    void prepare(int heightLines) {
+        if (lines!=heightLines) {
+            lines=heightLines;
             dots.assign(stride*(lines+2*pad),{});
             blur=halo=dots;
             for (int y=0;y<height;++y)
@@ -112,26 +125,54 @@ public:
         }
     }
 
-    const uint32_t *graphics(const CGA &cga,const uint8_t *video) {
-        prepare(25);
-        for (int y=0;y<200;++y) {
+    const uint32_t *graphics(const VGA &adapter,const uint8_t *video) {
+        prepare(adapter.height());
+        Light colors[256];
+        if (adapter.enhanced()) {
+            for (int i=0;i<256;++i) {
+                const uint8_t *rgb=adapter.colorRGB(i);
+                colors[i]=Light{float(rgb[0]),float(rgb[1]),float(rgb[2])}*(255.f/63);
+            }
+        }
+        for (int y=0;y<adapter.height();++y) {
             uint8_t row[640];
-            cga.scanline(video,y,row);
+            adapter.scanline(video,y,row);
+            const auto &m=pc::pointer;
+            int cy=y-m.row()+m.hotY;
+            if (m.visible() && cy>=0 && cy<16) {
+                int scale=adapter.high()?1:2;
+                for (int bit=0;bit<16;++bit) {
+                    int x=m.column()+(bit-m.hotX)*scale;
+                    if (x<0 || x+scale>640) continue;
+                    unsigned mask=0x8000>>bit;
+                    for (int j=x;j<x+scale;++j) {
+                        if (!(m.shape[cy]&mask)) row[j]=0;
+                        if (m.shape[16+cy]&mask) row[j]^=(adapter.enhanced()?adapter.mask():15);
+                    }
+                }
+            }
             Light *p=&dots[(pad+y)*stride+pad];
-            for (int x=0;x<640;++x) p[x]=palette[row[x]];
+            for (int x=0;x<640;++x) p[x]=adapter.enhanced()?colors[row[x]]:palette[row[x]];
         }
         return finish();
     }
 
     const uint32_t *render(const Screen& screen,int columns,int rows,int cursor) {
-        prepare(rows);
+        prepare(rows*8);
         int scale=80/columns;
         for (int i=0;i<columns*rows;++i) {
             Cell c=screen[i];
+            const auto &m=pc::pointer;
+            bool pointed=m.visible() && m.column()/(8*scale)==i%columns && m.row()/8==i/columns;
+            if (pointed && !m.hardware) {
+                unsigned value=((c.glyph|(c.attr<<8))&m.textAnd)^m.textXor;
+                c={uint8_t(value),uint8_t(value>>8)};
+            }
             Light fg=palette[c.attr&15], bg=palette[c.attr>>4];
             for (int y=0;y<8;++y) {
                 unsigned bits=rom[c.glyph*8+y];
                 if (i==cursor && y>=6) bits=255;
+                if (pointed && m.hardware && y>=m.textAnd && y<=m.textXor) bits=255;
                 Light *p=&dots[(pad+i/columns*8+y)*stride+pad+i%columns*8*scale];
                 for (int x=0;x<8*scale;++x) p[x]=(bits&(128>>(x/scale)))?fg:bg;
             }

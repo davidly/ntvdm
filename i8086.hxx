@@ -1,5 +1,8 @@
 #pragma once
 
+#ifdef NTVDM_PC
+#include "pc/vga.hxx"
+#endif
 #include <bitset>
 #include <string.h>
 using namespace std;
@@ -223,8 +226,31 @@ struct i8086
 #endif
     } //read_iword
 
-    uint8_t mbyte( uint16_t seg, uint16_t offset ) { return * flat_address8( seg, offset ); }
-    void setmbyte( uint16_t seg, uint16_t offset, uint8_t value ) { * flat_address8( seg, offset ) = value; }
+    // Operands may point to either a register or guest RAM. Only the SDL
+    // build maps the 64 KiB aperture at A0000 to the graphics controller.
+#ifdef NTVDM_PC
+    static bool video_address( const void * p )
+    {
+        return vga.enhanced() && (uintptr_t) p - (uintptr_t) ( memory + 0xa0000 ) < 65536;
+    }
+#endif
+    static uint8_t read_byte( uint8_t * p )
+    {
+#ifdef NTVDM_PC
+        if ( video_address( p ) ) return vga.load( p - ( memory + 0xa0000 ) );
+#endif
+        return *p;
+    }
+    static void write_byte( uint8_t * p, uint8_t value )
+    {
+#ifdef NTVDM_PC
+        if ( video_address( p ) ) return vga.store( p - ( memory + 0xa0000 ), value );
+#endif
+        *p = value;
+    }
+
+    uint8_t mbyte( uint16_t seg, uint16_t offset ) { return read_byte( flat_address8( seg, offset ) ); }
+    void setmbyte( uint16_t seg, uint16_t offset, uint8_t value ) { write_byte( flat_address8( seg, offset ), value ); }
 
     // word-at-a-time access to guest memory, one byte at a time so a word at offset 0xffff
     // wraps to offset 0 of the same segment instead of spilling into the next paragraph.
@@ -421,6 +447,15 @@ struct i8086
 
     uint16_t read_word( void * p )
     {
+#ifdef NTVDM_PC
+        if ( vga.enhanced() && ( video_address( p ) || (uint8_t *) p == memory + 0x9ffff || 0xffff == _effective_offset ) )
+        {
+            uint8_t * low = (uint8_t *) p;
+            uint8_t * high = 0xffff == _effective_offset ? memory + ( ( low - memory - 65535 ) & 0xfffff ) : low + 1;
+            uint16_t lo = read_byte( low );
+            return lo | ( read_byte( high ) << 8 );
+        }
+#endif
         if ( 0xffff == _effective_offset )
         {
             uint8_t * pb = (uint8_t *) p;
@@ -436,6 +471,16 @@ struct i8086
 
     void write_word( void * p, uint16_t val )
     {
+#ifdef NTVDM_PC
+        if ( vga.enhanced() && ( video_address( p ) || (uint8_t *) p == memory + 0x9ffff || 0xffff == _effective_offset ) )
+        {
+            uint8_t * low = (uint8_t *) p;
+            uint8_t * high = 0xffff == _effective_offset ? memory + ( ( low - memory - 65535 ) & 0xfffff ) : low + 1;
+            write_byte( low, (uint8_t) val );
+            write_byte( high, val >> 8 );
+            return;
+        }
+#endif
         if ( 0xffff == _effective_offset )
         {
             uint8_t * pb = (uint8_t *) p;
@@ -588,7 +633,7 @@ struct i8086
         assert( !isword() );
         if ( toreg() )
         {
-            rhs = * get_rm_ptr8();
+            rhs = read_byte( get_rm_ptr8() );
             return get_preg8( get_reg() );
         }
 

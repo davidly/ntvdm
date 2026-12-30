@@ -261,14 +261,14 @@ force_inlined void i8086::do_math8( uint8_t math, uint8_t * psrc, uint8_t rhs )
     assert( math <= 7 );
     switch ( math )
     {
-        case 0: *psrc = op_add8( *psrc, rhs ); break;
-        case 1: *psrc = op_or8( *psrc, rhs ); break;
-        case 2: *psrc = op_add8( *psrc, rhs, fCarry ); break;
-        case 3: *psrc = op_sub8( *psrc, rhs, fCarry ); break;
-        case 4: *psrc = op_and8( *psrc, rhs ); break;
-        case 5: *psrc = op_sub8( *psrc, rhs ); break;
-        case 6: *psrc = op_xor8( *psrc, rhs ); break;
-        default: op_sub8( *psrc, rhs ); break; // 7 is cmp
+        case 0: write_byte( psrc, op_add8( read_byte( psrc ), rhs ) ); break;
+        case 1: write_byte( psrc, op_or8( read_byte( psrc ), rhs ) ); break;
+        case 2: write_byte( psrc, op_add8( read_byte( psrc ), rhs, fCarry ) ); break;
+        case 3: write_byte( psrc, op_sub8( read_byte( psrc ), rhs, fCarry ) ); break;
+        case 4: write_byte( psrc, op_and8( read_byte( psrc ), rhs ) ); break;
+        case 5: write_byte( psrc, op_sub8( read_byte( psrc ), rhs ) ); break;
+        case 6: write_byte( psrc, op_xor8( read_byte( psrc ), rhs ) ); break;
+        default: op_sub8( read_byte( psrc ), rhs ); break; // 7 is cmp
     }
 } //do_math8
 
@@ -609,7 +609,7 @@ void i8086::op_sar16( uint16_t * pval, uint8_t shift )
 
 void i8086::op_cmps8()
 {
-    op_sub8( * flat_address8( get_seg_value(), si ), * flat_address8( es, di ) ); // es cannot be overridden
+    op_sub8( mbyte( get_seg_value(), si ), mbyte( es, di ) ); // es cannot be overridden
     update_rep_sidi8();
 } //op_cmps8
 
@@ -622,7 +622,7 @@ void i8086::op_cmps16() // read just one byte at a time for segment wrapping
 
 void i8086::op_movs8()
 {
-    * flat_address8( es, di ) = * flat_address8( get_seg_value(), si );
+    setmbyte( es, di, mbyte( get_seg_value(), si ) );
     update_rep_sidi8();
 } //op_movs8
 
@@ -630,30 +630,30 @@ void i8086::op_movs16()
 {
     // one byte at a time for segment wrapping. in this order in case addresses are near; turbo c v2.0 does this
     uint16_t seg = get_seg_value();
-    uint8_t l = * flat_address8( seg, si );
-    uint8_t h = * flat_address8( seg, si + 1 );
-    * flat_address8( es, di ) = l;
-    * flat_address8( es, di + 1 ) = h;
+    uint8_t l = mbyte( seg, si );
+    uint8_t h = mbyte( seg, si + 1 );
+    setmbyte( es, di, l );
+    setmbyte( es, di + 1, h );
     update_rep_sidi16();
 } //op_movs16
 
 void i8086::op_sto8()
 {
-    * flat_address8( es, di ) = al();
+    setmbyte( es, di, al() );
     update_index8( di );
 } //op_sto8
 
 void i8086::op_sto16()
 {
     // one byte at a time for segment wrapping. in this order in case addresses are near
-    * flat_address8( es, di + 1 ) = ah();
-    * flat_address8( es, di ) = al();
+    setmbyte( es, di + 1, ah() );
+    setmbyte( es, di, al() );
     update_index16( di );
 } //op_sto16
 
 void i8086::op_lods8()
 {
-    set_al( * flat_address8( get_seg_value(), si ) );
+    set_al( mbyte( get_seg_value(), si ) );
     update_index8( si );
 } //op_lods8
 
@@ -666,7 +666,7 @@ void i8086::op_lods16()
 
 void i8086::op_scas8()
 {
-    op_sub8( al(), * flat_address8( es, di ) ); // es cannot be overridden
+    op_sub8( al(), mbyte( es, di ) ); // es cannot be overridden
     update_index8( di );
 } //op_scas8
 
@@ -705,6 +705,10 @@ void i8086::op_setmo16( uint16_t * pval, uint8_t shift )
 
 void i8086::op_rotate8( uint8_t * pval, uint8_t operation, uint8_t amount )
 {
+    if ( !amount ) return;
+    uint8_t * dst = pval;
+    uint8_t value = read_byte( dst );
+    pval = &value;
     switch( operation )
     {
         case 0: op_rol8( pval, amount ); break;
@@ -718,6 +722,7 @@ void i8086::op_rotate8( uint8_t * pval, uint8_t operation, uint8_t amount )
 #endif
         case 7: op_sar8( pval, amount ); break;
     }
+    write_byte( dst, value );
 } //op_rotate8
 
 void i8086::op_rotate16( uint16_t * pval, uint8_t operation, uint8_t amount )
@@ -876,7 +881,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
     {
         AddCycles( 5 );
         AddMemCycles( 6 );
-        uint8_t lhs = * get_rm_ptr8();
+        uint8_t lhs = read_byte( get_rm_ptr8() );
         uint8_t rhs = _pcode[ _bc++ ];
         op_and8( lhs, rhs );
     }
@@ -885,20 +890,20 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
         AddCycles( 3 );
         AddMemCycles( 13 );
         uint8_t * pval = get_rm_ptr8();
-        *pval = ~ ( *pval );
+        write_byte( pval, ~ ( read_byte( pval ) ) );
     }
     else if ( 3 == get_reg() ) // neg reg8/mem8 (subtract from 0)
     {
         AddCycles( 3 );
         AddMemCycles( 13 );
         uint8_t * pval = get_rm_ptr8();
-        *pval = op_sub8( 0, *pval );
+        write_byte( pval, op_sub8( 0, read_byte( pval ) ) );
     }
     else if ( 4 == get_reg() ) // mul. ax = al * r/m8
     {
         AddCycles( 77 ); // assume worst-case
         AddMemCycles( 6 );
-        uint8_t rhs = * get_rm_ptr8();
+        uint8_t rhs = read_byte( get_rm_ptr8() );
         ax = (uint16_t) al() * (uint16_t) rhs;
         fCarry = fOverflow = ( 0 != ah() );
         set_PSZ16( ax ); // documentation says these bits are undefined, but real hardware does this
@@ -908,7 +913,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
     {
         AddCycles( 98 ); // assume worst-case
         AddMemCycles( 6 );
-        uint8_t rhs = * get_rm_ptr8();
+        uint8_t rhs = read_byte( get_rm_ptr8() );
         uint32_t result = (int16_t) (int8_t) al() * (int16_t) (int8_t) rhs;
         ax = result & 0xffff;
         result &= 0xffffff80;
@@ -919,7 +924,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
     {
         AddCycles( 90 ); // assume worst-case
         AddMemCycles( 6 );
-        uint8_t rhs = * get_rm_ptr8();
+        uint8_t rhs = read_byte( get_rm_ptr8() );
         if ( 0 != rhs )
         {
             uint16_t lhs = ax;
@@ -940,7 +945,7 @@ not_inlined bool i8086::op_f6() // return true if divide by 0
     {
         AddCycles( 112 ); // assume worst-case
         AddMemCycles( 6 );
-        uint8_t rhs = * get_rm_ptr8();
+        uint8_t rhs = read_byte( get_rm_ptr8() );
         if ( 0 != rhs )
         {
             int16_t lhs = ax;
@@ -1460,7 +1465,7 @@ _prefix_set:
                 AddMemCycles( 6 );
                 uint8_t src;
                 uint8_t * pleft = get_op_args8( src );
-                op_and8( *pleft, src );
+                op_and8( read_byte( pleft ), src );
                 break;
             }
             case 0x85: // test reg16/mem16, reg16
@@ -1475,7 +1480,10 @@ _prefix_set:
             case 0x86: // xchg reg8, reg8/mem8
             {
                 AddMemCycles( 13 );
-                swap( * get_preg8( get_reg() ), * get_rm_ptr8() );
+                uint8_t * reg = get_preg8( get_reg() ), * dst = get_rm_ptr8();
+                uint8_t value = read_byte( dst );
+                write_byte( dst, *reg );
+                *reg = value;
                 _bc++;
                 break;
             }
@@ -1498,7 +1506,7 @@ _prefix_set:
                 AddMemCycles( 7 );
                 uint8_t src;
                 uint8_t * pdst = get_op_args8( src );
-                * pdst = src;
+                write_byte( pdst, src );
                 break;
             }
             case 0x89: // mov reg16/mem16, reg16
@@ -1514,7 +1522,7 @@ _prefix_set:
             {
                 _bc++;
                 AddMemCycles( 6 );
-                * get_preg8( get_reg() ) = * get_rm_ptr8();
+                * get_preg8( get_reg() ) = read_byte( get_rm_ptr8() );
                 break;
             }
             case 0x8b: // mov reg16, r/m16
@@ -1579,7 +1587,7 @@ _prefix_set:
             case 0x9f: { op_lahf(); break; } // lahf -- loads a subset of flags to ah
             case 0xa0: // mov al, mem8
             {
-                set_al( * flat_address8( get_seg_value(), b12() ) );
+                set_al( mbyte( get_seg_value(), b12() ) );
                 _bc += 2;
                 break;
             }
@@ -1594,7 +1602,7 @@ _prefix_set:
             }
             case 0xa2: // mov mem8, al
             {
-                * flat_address8( get_seg_value(), b12() ) = al();
+                setmbyte( get_seg_value(), b12(), al() );
                 _bc += 2;
                 break;
             }
@@ -1603,8 +1611,8 @@ _prefix_set:
                 // one byte at a time for segment wrapping
                 uint16_t seg = get_seg_value();
                 uint16_t off = b12();
-                * flat_address8( seg, off + 1 ) = ah();
-                * flat_address8( seg, off ) = al();
+                setmbyte( seg, off + 1, ah() );
+                setmbyte( seg, off, al() );
                 _bc += 2;
                 break;
             }
@@ -1832,7 +1840,7 @@ _prefix_set:
                 // reg != 0 is undefined for the 8086
                 _bc++;
                 uint8_t * pdst = get_rm_ptr8();
-                *pdst = _pcode[ _bc ];
+                write_byte( pdst, _pcode[ _bc ] );
                 _bc++;
                 break;
             }
@@ -1978,8 +1986,7 @@ _prefix_set:
 #endif
             case 0xd7: // xlat
             {
-                uint8_t * ptable = flat_address8( get_seg_value(), bx + al() );
-                set_al( *ptable );
+                set_al( mbyte( get_seg_value(), bx + al() ) );
                 break;
             }
             case 0xd8: case 0xd9: case 0xda: case 0xdb: case 0xdc: case 0xdd: case 0xde: case 0xdf:  // esc (8087 instructions)
@@ -2098,9 +2105,9 @@ _prefix_set:
                 uint8_t * pdst = get_rm_ptr8();
 
                 if ( 0 == get_reg() ) // inc
-                    *pdst = op_inc8( *pdst );
+                    write_byte( pdst, op_inc8( read_byte( pdst ) ) );
                 else
-                    *pdst = op_dec8( *pdst );
+                    write_byte( pdst, op_dec8( read_byte( pdst ) ) );
                 break;
             }
             case 0xff: { if ( op_ff() ) continue; break; } // many
