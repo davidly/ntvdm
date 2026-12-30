@@ -2,7 +2,7 @@
 
 The PC app embeds ntvdm and displays DOS video memory in an SDL2 window. Windows, Linux and macOS share the same GUI code. You can still build and use the command-line emulator independently.
 
-![Turbo Pascal 5.5 editing HELLO.PAS above the clickable IBM PC keyboard](turbo.jpg)
+![Windows 3.0 running Solitaire in 640 × 480 VGA mode above the clickable IBM PC keyboard](solitaire.jpg)
 
 ## Controls
 
